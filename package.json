@@ -23,7 +23,8 @@
     "start": "node dist/server.cjs",
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true }); require('fs').rmSync('server.js', { force: true });\"",
     "lint": "node ./node_modules/typescript/bin/tsc --noEmit",
-    "firewall:allow": "powershell -ExecutionPolicy Bypass -File scripts/allow-firewall.ps1"
+    "firewall:allow": "powershell -ExecutionPolicy Bypass -File scripts/allow-firewall.ps1",
+    "build:docker": "./node_modules/.bin/vite build && ./node_modules/.bin/esbuild server.ts --bundle --platform=node --format=cjs --external:vite --outfile=dist/server.cjs && node -e \"require('fs').cpSync('node_modules/pdfkit/js/data', 'dist/data', { recursive: true })\""
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",

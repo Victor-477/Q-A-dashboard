@@ -20,11 +20,21 @@ import {
   loadActiveQuestions,
   loadAllQuestions,
   purgeExpiredSessions,
+  closeDatabase,
   readSetting,
   updateAnswer,
   writeSetting
 } from "./db";
 import { ensureCertificate, getLanAddresses, isTlsEnabled } from "./tls";
+import { isCloudMode, platformName, warnAboutCloudConfiguration } from "./cloud";
+import {
+  getRoomToken,
+  isRoomCodeRequired,
+  isRoomCodeValid,
+  issueRoomToken,
+  rateLimit,
+  requireRoom
+} from "./access";
 import { isTranslationEnabled, translateBatch, translationProviderHost } from "./translate";
 
 // In-memory mirror of the active board. SQLite is the source of truth; this
@@ -175,14 +185,60 @@ async function startServer() {
     console.log("[server] Translation: disabled (set QA_TRANSLATE_URL to enable).");
   }
 
+  const cloud = isCloudMode();
+
+  if (cloud) {
+    // Every request arrives from the platform's load balancer. Without this the
+    // rate limiter sees a single address for the whole internet.
+    app.set("trust proxy", 1);
+  }
+
   // Increase payload limit for large sessions
   app.use(express.json({ limit: "1mb" }));
 
   // Disable ETag generation for better throughput under high concurrency
   app.set("etag", false);
 
+  /**
+   * Liveness probe for the hosting platform.
+   *
+   * Deliberately cheap and free of database work: a health check that touches
+   * SQLite would turn a slow disk into a restart loop.
+   */
+  app.get("/healthz", (req, res) => {
+    res.json({
+      status: "ok",
+      uptime: Math.round(process.uptime()),
+      clients: clients.size,
+      questions: questions.length
+    });
+  });
+
+  /**
+   * Exchanges the room code for a signed token.
+   *
+   * Rate limited hard: this endpoint is the one a stranger would guess against.
+   */
+  app.post(
+    "/api/room/join",
+    rateLimit({ name: "room-join", max: 10, windowMs: 60_000 }),
+    (req, res) => {
+      if (!isRoomCodeRequired()) {
+        res.json({ token: null, requiresRoomCode: false });
+        return;
+      }
+
+      if (!isRoomCodeValid(req.body?.code)) {
+        res.status(403).json({ error: "Invalid room code" });
+        return;
+      }
+
+      res.json({ token: issueRoomToken(), requiresRoomCode: true });
+    }
+  );
+
   // Subscribe to real-time events via SSE
-  app.get("/api/events", (req, res) => {
+  app.get("/api/events", requireRoom, (req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
@@ -225,7 +281,10 @@ async function startServer() {
     }
   };
 
-  app.post("/api/teacher/login", (req, res) => {
+  app.post(
+    "/api/teacher/login",
+    rateLimit({ name: "login", max: 5, windowMs: 60_000 }),
+    (req, res) => {
     const { password } = req.body;
     const teacherName = normalizeName(req.body.name);
 
@@ -272,7 +331,8 @@ async function startServer() {
     // Translation now happens on the server, so the client only needs to know
     // whether asking for it is worthwhile at all.
     res.json({
-      enableAutoTranslate: isTranslationEnabled() && process.env.ENABLE_AUTO_TRANSLATE !== "false"
+      enableAutoTranslate: isTranslationEnabled() && process.env.ENABLE_AUTO_TRANSLATE !== "false",
+      requiresRoomCode: isRoomCodeRequired()
     });
   });
 
@@ -313,11 +373,15 @@ async function startServer() {
     }
   });
 
-  app.get("/api/questions", (req, res) => {
+  app.get("/api/questions", requireRoom, (req, res) => {
     res.json(questions);
   });
 
-  app.post("/api/questions", (req, res) => {
+  app.post(
+    "/api/questions",
+    requireRoom,
+    rateLimit({ name: "ask", max: 10, windowMs: 60_000 }),
+    (req, res) => {
     const { topicNumber, text } = req.body;
     const studentName = normalizeName(req.body.studentName);
     
@@ -670,7 +734,7 @@ async function startServer() {
 
   // TLS material lives beside the database so a device that accepted the
   // certificate keeps working across restarts.
-  const tls = isTlsEnabled() ? ensureCertificate(path.dirname(databaseFile)) : null;
+  const tls = cloud || !isTlsEnabled() ? null : ensureCertificate(path.dirname(databaseFile));
 
   if (tls) {
     console.log(`[server] TLS enabled, certificate: ${tls.certPath}`);
@@ -678,14 +742,75 @@ async function startServer() {
       console.log("[server] A new self-signed certificate was created. Browsers will");
       console.log("[server] warn once per device; choose Advanced and proceed.");
     }
+  } else if (cloud) {
+    console.log("[server] TLS handled by the platform; serving plain HTTP behind its proxy.");
   } else {
     console.warn("[server] WARNING: TLS is off (QA_TLS=off). The teacher password");
     console.warn("[server] crosses the network in cleartext and can be read by anyone");
     console.warn("[server] sniffing this Wi-Fi.");
   }
 
-  const port = await listenWithFallback(app, preferredPort, HOST, tls);
-  logAvailableUrls(port, Boolean(tls));
+  // On a platform the router forwards only to the port it assigned, so trying
+  // the next one would leave the app reachable by nobody. Bind once or fail.
+  const { port, server } = cloud
+    ? await listenExactly(app, preferredPort, HOST, tls)
+    : await listenWithFallback(app, preferredPort, HOST, tls);
+
+  installShutdownHandlers(server);
+
+  if (cloud) {
+    console.log(`[server] Cloud mode: ${platformName()}, listening on ${HOST}:${port}`);
+    console.log(`[server] Room code: ${isRoomCodeRequired() ? "required" : "NOT set"}`);
+    for (const warning of warnAboutCloudConfiguration(path.dirname(databaseFile))) {
+      console.warn(`[server] WARNING: ${warning}`);
+    }
+  } else {
+    logAvailableUrls(port, Boolean(tls));
+  }
+}
+
+/**
+ * Closes everything a redeploy interrupts.
+ *
+ * Platforms send SIGTERM and then kill the process a few seconds later. Open
+ * SSE responses never end on their own, so without this the server would sit
+ * there until the hard kill, cutting students off mid-write instead of letting
+ * them reconnect to the new instance.
+ */
+function installShutdownHandlers(server: http.Server | https.Server) {
+  let shuttingDown = false;
+
+  const shutdown = (signal: string) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(`[server] ${signal} received, shutting down.`);
+
+    for (const client of clients) {
+      try {
+        client.end();
+      } catch {
+        // Already gone.
+      }
+    }
+    clients.clear();
+
+    server.close(() => {
+      try {
+        closeDatabase();
+      } catch (error) {
+        console.error("Failed to close the database:", error);
+      }
+      process.exit(0);
+    });
+
+    // Do not let a stuck socket hold the deploy open.
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
 startServer();
@@ -737,8 +862,13 @@ interface TlsOptions {
   cert: string;
 }
 
+interface Listening {
+  port: number;
+  server: http.Server | https.Server;
+}
+
 function listen(app: express.Express, port: number, host: string, tls: TlsOptions | null) {
-  return new Promise<number>((resolve, reject) => {
+  return new Promise<Listening>((resolve, reject) => {
     // One Express app, served over TLS or plain HTTP depending on configuration.
     const server = tls
       ? https.createServer({ key: tls.key, cert: tls.cert }, app)
@@ -754,7 +884,7 @@ function listen(app: express.Express, port: number, host: string, tls: TlsOption
     server.once("listening", () => {
       server.off("error", reject);
       console.log(`[server] Max listeners set to ${server.getMaxListeners()}, keepAliveTimeout=${server.keepAliveTimeout}ms`);
-      resolve(port);
+      resolve({ port, server });
     });
 
     server.once("error", reject);
@@ -783,6 +913,27 @@ async function listenWithFallback(
   }
 
   throw new Error(`No available port found between ${preferredPort} and ${preferredPort + ports.length - 1}`);
+}
+
+/**
+ * Binds the requested port or fails. Used in cloud mode, where silently moving
+ * to another port would make the app unreachable rather than resilient.
+ */
+async function listenExactly(
+  app: express.Express,
+  port: number,
+  host: string,
+  tls: TlsOptions | null
+) {
+  try {
+    return await listen(app, port, host, tls);
+  } catch (error) {
+    throw new Error(
+      `Could not bind ${host}:${port} (${(error as NodeJS.ErrnoException).code}). ` +
+        "In cloud mode the platform routes only to the assigned port, so no fallback is attempted.",
+      { cause: error }
+    );
+  }
 }
 
 function logAvailableUrls(port: number, secure: boolean) {

@@ -1,0 +1,52 @@
+# Fly.io deployment for the Q&A Dashboard.
+#
+# Two settings here are load-bearing rather than preference:
+#
+#   - Exactly one machine. The SSE client list lives in the process, so a second
+#     instance would serve students who never see questions posted on the first.
+#     A classroom fits comfortably in one small machine.
+#   - A mounted volume. Questions live in SQLite on disk; without the volume the
+#     database is recreated empty on every deploy, taking the generated teacher
+#     password with it.
+
+app = "qa-board"
+primary_region = "gru"          # São Paulo — closest region for Brazilian classrooms
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  HOST = "0.0.0.0"
+  QA_CLOUD = "true"
+  QA_DATA_DIR = "/data"
+  QA_SESSION_TTL_HOURS = "12"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false     # Stopping mid-class would drop every SSE stream
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    # Each student holds one long-lived SSE connection, so the usual request
+    # based limits do not apply. These are set well above a full classroom.
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[mounts]
+  source = "qa_board_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

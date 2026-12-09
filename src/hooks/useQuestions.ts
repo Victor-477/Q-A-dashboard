@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Question } from '../types';
 import { useI18n } from '../i18n/I18nContext';
+import { clearRoomToken, eventsUrl, getRoomToken, withRoomHeaders } from '../lib/room';
 
 // Per-tab cache, so switching locales back and forth does not re-request.
 // The server keeps its own shared cache; this one only avoids round trips.
@@ -46,6 +47,13 @@ export function useQuestions() {
   // Starts false: translation is opt-in server-side, so nothing is requested
   // until /api/config confirms a provider is configured.
   const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(false);
+  // Whether this server is published with a room code. Reported by /api/config.
+  const [requiresRoomCode, setRequiresRoomCode] = useState(false);
+  // The stream must not open before /api/config has answered, or a gated server
+  // answers 403 and the client shows a connection error instead of the form.
+  const [configLoaded, setConfigLoaded] = useState(false);
+  // Bumped when the student enters the code, to (re)open the stream.
+  const [roomJoins, setRoomJoins] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<{ id: string; message: string }[]>([]);
@@ -68,15 +76,28 @@ export function useQuestions() {
       })
       .then(data => {
         setAutoTranslateEnabled(data.enableAutoTranslate === true);
+        setRequiresRoomCode(data.requiresRoomCode === true);
       })
       .catch(err => {
-        console.warn('Failed to load server translation config:', err);
-      });
+        console.warn('Failed to load server config:', err);
+      })
+      .finally(() => setConfigLoaded(true));
   }, []);
 
   // SSE event source subscription
   useEffect(() => {
-    const eventSource = new EventSource('/api/events');
+    if (!configLoaded) {
+      return;
+    }
+
+    // A gated server would answer 403 here. Stay disconnected and let the app
+    // render the room code form instead of a reconnect loop.
+    if (requiresRoomCode && !getRoomToken()) {
+      setLoading(false);
+      return;
+    }
+
+    const eventSource = new EventSource(eventsUrl());
 
     eventSource.addEventListener('init', (e) => {
       const data = JSON.parse(e.data);
@@ -118,7 +139,7 @@ export function useQuestions() {
     return () => {
       eventSource.close();
     };
-  }, [addNotification, t]);
+  }, [addNotification, configLoaded, requiresRoomCode, roomJoins, t]);
 
   // Translate the board whenever it changes or the locale does.
   useEffect(() => {
@@ -174,10 +195,18 @@ export function useQuestions() {
   const submitQuestion = async (topicNumber: number, text: string, studentName: string) => {
     const res = await fetch('/api/questions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: withRoomHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ topicNumber, text, studentName })
     });
     if (!res.ok) {
+      if (res.status === 403) {
+        // The room code was rotated or the token expired: ask for it again.
+        clearRoomToken();
+        throw new Error('Room code required');
+      }
+      if (res.status === 429) {
+        throw new Error('Too many questions');
+      }
       throw new Error('Could not submit question');
     }
   };
@@ -220,5 +249,12 @@ export function useQuestions() {
     }
   };
 
-  return { questions: translatedQuestions, loading, error, notifications, submitQuestion, submitAnswer, editAnswer, clearBoard };
+  /** Called after the student enters the room code, to open the stream. */
+  const notifyRoomJoined = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    setRoomJoins(count => count + 1);
+  }, []);
+
+  return { questions: translatedQuestions, loading, error, notifications, requiresRoomCode, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
 }

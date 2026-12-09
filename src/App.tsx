@@ -6,7 +6,8 @@ import { ThemeToggle } from './components/ThemeToggle';
 import { useQuestions } from './hooks/useQuestions';
 import { useI18n } from './i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, GraduationCap, LockKeyhole, LogOut, UserRound } from 'lucide-react';
+import { Bell, GraduationCap, KeyRound, LockKeyhole, LogOut, UserRound } from 'lucide-react';
+import { getRoomToken, joinRoom } from './lib/room';
 
 type AppRole = 'student' | 'teacher' | 'selector';
 
@@ -51,17 +52,49 @@ export default function App() {
   const [teacherPassword, setTeacherPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const { questions, loading, error, notifications, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
+  const { questions, loading, error, notifications, requiresRoomCode, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
+  const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
+  const [roomCodeDraft, setRoomCodeDraft] = useState('');
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [isJoiningRoom, setIsJoiningRoom] = useState(false);
 
   const pageTitle = role === 'teacher' ? t('role.teacher') : role === 'student' ? t('role.student') : t('role.home');
   const isTeacherAuthenticated = role === 'teacher' && Boolean(teacherSession?.token);
   const isStudentIdentified = role === 'student' && Boolean(studentName.trim());
 
+  // When the server is published with a room code, a device without a valid
+  // token sees only the code screen — including on the teacher route.
+  const needsRoomCode = requiresRoomCode && !roomToken;
+
   const contentKey = useMemo(() => {
+    if (needsRoomCode) return 'room';
     if (role === 'selector') return 'selector';
     if (role === 'teacher') return isTeacherAuthenticated ? 'teacher' : 'teacher-login';
     return isStudentIdentified ? 'student' : 'student-login';
-  }, [isStudentIdentified, isTeacherAuthenticated, role]);
+  }, [isStudentIdentified, isTeacherAuthenticated, needsRoomCode, role]);
+
+  const handleRoomJoin = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = roomCodeDraft.trim();
+    if (!code) return;
+
+    setRoomError(null);
+    setIsJoiningRoom(true);
+    try {
+      if (await joinRoom(code)) {
+        setRoomTokenState(getRoomToken());
+        setRoomCodeDraft('');
+        // Opens the event stream now that this device is admitted.
+        notifyRoomJoined();
+      } else {
+        setRoomError(t('room.errorInvalid'));
+      }
+    } catch {
+      setRoomError(t('room.errorNetwork'));
+    } finally {
+      setIsJoiningRoom(false);
+    }
+  };
 
   const handleStudentIdentification = (e: FormEvent) => {
     e.preventDefault();
@@ -211,13 +244,13 @@ export default function App() {
       </header>
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-12">
-        {error && (
+        {error && !needsRoomCode && (
           <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg mb-6 max-w-4xl mx-auto flex items-center">
             <span className="text-sm font-medium">{error}</span>
           </div>
         )}
 
-        {loading ? (
+        {loading && !needsRoomCode ? (
           <div className="flex justify-center items-center h-64">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 dark:border-indigo-400"></div>
           </div>
@@ -230,7 +263,42 @@ export default function App() {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.2 }}
             >
-              {role === 'selector' && (
+              {needsRoomCode && (
+                <AccessPanel
+                  icon={<KeyRound className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />}
+                  title={t('room.title')}
+                  description={t('room.description')}
+                >
+                  <form onSubmit={handleRoomJoin} className="space-y-4">
+                    <label className="block">
+                      <span className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('room.codeLabel')}</span>
+                      <input
+                        autoFocus
+                        required
+                        maxLength={40}
+                        value={roomCodeDraft}
+                        onChange={(e) => setRoomCodeDraft(e.target.value)}
+                        className="w-full rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 px-4 py-3 text-gray-900 dark:text-gray-100 outline-none transition-all focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500"
+                        placeholder={t('room.codePlaceholder')}
+                      />
+                    </label>
+                    {roomError && (
+                      <p className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-3 py-2 text-sm font-medium text-red-700 dark:text-red-300">
+                        {roomError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={isJoiningRoom || !roomCodeDraft.trim()}
+                      className="w-full rounded-lg bg-indigo-600 px-4 py-3 font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isJoiningRoom ? t('room.checking') : t('room.submit')}
+                    </button>
+                  </form>
+                </AccessPanel>
+              )}
+
+              {!needsRoomCode && role === 'selector' && (
                 <AccessPanel
                   icon={<GraduationCap className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />}
                   title={t('selector.title')}
@@ -255,7 +323,7 @@ export default function App() {
                 </AccessPanel>
               )}
 
-              {role === 'student' && !isStudentIdentified && (
+              {!needsRoomCode && role === 'student' && !isStudentIdentified && (
                 <AccessPanel
                   icon={<UserRound className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />}
                   title={t('studentLogin.title')}
@@ -285,7 +353,7 @@ export default function App() {
                 </AccessPanel>
               )}
 
-              {role === 'student' && isStudentIdentified && (
+              {!needsRoomCode && role === 'student' && isStudentIdentified && (
                 <StudentView
                   questions={questions}
                   studentName={studentName}
@@ -298,7 +366,7 @@ export default function App() {
                 />
               )}
 
-              {role === 'teacher' && !isTeacherAuthenticated && (
+              {!needsRoomCode && role === 'teacher' && !isTeacherAuthenticated && (
                 <AccessPanel
                   icon={<LockKeyhole className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />}
                   title={t('teacherLogin.title')}
@@ -343,7 +411,7 @@ export default function App() {
                 </AccessPanel>
               )}
 
-              {role === 'teacher' && isTeacherAuthenticated && (
+              {!needsRoomCode && role === 'teacher' && isTeacherAuthenticated && (
                 <TeacherView
                   questions={questions}
                   teacherName={teacherSession?.name}

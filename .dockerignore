@@ -1,0 +1,29 @@
+# Build output and dependencies are produced inside the image.
+node_modules
+dist
+build
+release
+
+# Desktop panel: not part of the cloud image.
+electron
+assets
+scripts
+start.bat
+
+# Local state that must never leak into an image.
+data
+*.db
+*.db-wal
+*.db-shm
+*.pem
+.env
+.env.*
+!.env.example
+
+# Repository noise.
+.git
+.gitignore
+.gitattributes
+*.log
+*.md
+*.png

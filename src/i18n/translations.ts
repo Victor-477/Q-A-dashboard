@@ -35,6 +35,14 @@ type TranslationKeys = {
   'studentLogin.nameLabel': string;
   'studentLogin.namePlaceholder': string;
   'studentLogin.submit': string;
+  'room.title': string;
+  'room.description': string;
+  'room.codeLabel': string;
+  'room.codePlaceholder': string;
+  'room.submit': string;
+  'room.checking': string;
+  'room.errorInvalid': string;
+  'room.errorNetwork': string;
   // Teacher Login
   'teacherLogin.title': string;
   'teacherLogin.description': string;
@@ -124,6 +132,14 @@ const en: TranslationKeys = {
   'studentLogin.nameLabel': 'Name',
   'studentLogin.namePlaceholder': 'Enter your name',
   'studentLogin.submit': 'Continue as student',
+  'room.title': 'Class code',
+  'room.description': 'Enter the code your teacher shared to join this board.',
+  'room.codeLabel': 'Code',
+  'room.codePlaceholder': 'For example: CLASS-7X2K',
+  'room.submit': 'Enter',
+  'room.checking': 'Checking...',
+  'room.errorInvalid': 'That code is not valid. Check it with your teacher.',
+  'room.errorNetwork': 'Could not reach the server. Try again.',
   'teacherLogin.title': 'Teacher access',
   'teacherLogin.description': 'Enter the password configured for this project. Name is optional.',
   'teacherLogin.passwordLabel': 'Password',
@@ -204,6 +220,14 @@ const pt: TranslationKeys = {
   'studentLogin.nameLabel': 'Nome',
   'studentLogin.namePlaceholder': 'Digite seu nome',
   'studentLogin.submit': 'Continuar como aluno',
+  'room.title': 'Código da aula',
+  'room.description': 'Digite o código que o professor passou para entrar neste quadro.',
+  'room.codeLabel': 'Código',
+  'room.codePlaceholder': 'Por exemplo: AULA-7X2K',
+  'room.submit': 'Entrar',
+  'room.checking': 'Verificando...',
+  'room.errorInvalid': 'Esse código não é válido. Confira com o professor.',
+  'room.errorNetwork': 'Não foi possível falar com o servidor. Tente de novo.',
   'teacherLogin.title': 'Acesso do professor',
   'teacherLogin.description': 'Digite a senha configurada para este projeto. O nome é opcional.',
   'teacherLogin.passwordLabel': 'Senha',
@@ -284,6 +308,14 @@ const es: TranslationKeys = {
   'studentLogin.nameLabel': 'Nombre',
   'studentLogin.namePlaceholder': 'Ingresa tu nombre',
   'studentLogin.submit': 'Continuar como estudiante',
+  'room.title': 'Código de la clase',
+  'room.description': 'Escriba el código que compartió el profesor para entrar.',
+  'room.codeLabel': 'Código',
+  'room.codePlaceholder': 'Por ejemplo: CLASE-7X2K',
+  'room.submit': 'Entrar',
+  'room.checking': 'Verificando...',
+  'room.errorInvalid': 'Ese código no es válido. Consulte al profesor.',
+  'room.errorNetwork': 'No se pudo contactar al servidor. Inténtelo de nuevo.',
   'teacherLogin.title': 'Acceso del profesor',
   'teacherLogin.description': 'Ingresa la contraseña configurada para este proyecto. El nombre es opcional.',
   'teacherLogin.passwordLabel': 'Contraseña',
@@ -364,6 +396,14 @@ const de: TranslationKeys = {
   'studentLogin.nameLabel': 'Name',
   'studentLogin.namePlaceholder': 'Geben Sie Ihren Namen ein',
   'studentLogin.submit': 'Als Schüler fortfahren',
+  'room.title': 'Kurscode',
+  'room.description': 'Geben Sie den Code ein, den Ihre Lehrkraft geteilt hat.',
+  'room.codeLabel': 'Code',
+  'room.codePlaceholder': 'Zum Beispiel: KURS-7X2K',
+  'room.submit': 'Beitreten',
+  'room.checking': 'Wird geprüft...',
+  'room.errorInvalid': 'Dieser Code ist ungültig. Fragen Sie Ihre Lehrkraft.',
+  'room.errorNetwork': 'Server nicht erreichbar. Bitte erneut versuchen.',
   'teacherLogin.title': 'Lehrerzugang',
   'teacherLogin.description': 'Geben Sie das für dieses Projekt konfigurierte Passwort ein. Name ist optional.',
   'teacherLogin.passwordLabel': 'Passwort',
@@ -444,6 +484,14 @@ const ja: TranslationKeys = {
   'studentLogin.nameLabel': '名前',
   'studentLogin.namePlaceholder': '名前を入力',
   'studentLogin.submit': '生徒として続行',
+  'room.title': 'クラスコード',
+  'room.description': '先生から共有されたコードを入力してください。',
+  'room.codeLabel': 'コード',
+  'room.codePlaceholder': '例: CLASS-7X2K',
+  'room.submit': '参加',
+  'room.checking': '確認中...',
+  'room.errorInvalid': 'このコードは無効です。先生に確認してください。',
+  'room.errorNetwork': 'サーバーに接続できません。もう一度お試しください。',
   'teacherLogin.title': '教師アクセス',
   'teacherLogin.description': 'このプロジェクトに設定されたパスワードを入力してください。名前は任意です。',
   'teacherLogin.passwordLabel': 'パスワード',
