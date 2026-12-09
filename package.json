@@ -14,7 +14,7 @@
     "dev:web": "node ./node_modules/tsx/dist/cli.mjs server.ts",
     "dashboard": "electron .",
     "desktop": "electron .",
-    "build": "node ./node_modules/vite/bin/vite.js build && node ./node_modules/esbuild/bin/esbuild server.ts --bundle --platform=node --format=cjs --external:vite --sourcemap --outfile=dist/server.cjs && node -e \"require('fs').cpSync('node_modules/pdfkit/js/data', 'dist/data', { recursive: true })\"",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --external:vite --sourcemap --outfile=dist/server.cjs && node -e \"require('fs').cpSync('node_modules/pdfkit/js/data', 'dist/data', { recursive: true })\"",
     "dist:win": "set CSC_IDENTITY_AUTO_DISCOVERY=false&& npm run build && electron-builder --win portable",
     "dist:linux": "npm run build && npx electron-builder --linux tar.gz",
     "dist:mac": "set CSC_IDENTITY_AUTO_DISCOVERY=false&& npm run build && npx electron-builder --mac dmg",
@@ -24,7 +24,7 @@
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true }); require('fs').rmSync('server.js', { force: true });\"",
     "lint": "node ./node_modules/typescript/bin/tsc --noEmit",
     "firewall:allow": "powershell -ExecutionPolicy Bypass -File scripts/allow-firewall.ps1",
-    "build:docker": "./node_modules/.bin/vite build && ./node_modules/.bin/esbuild server.ts --bundle --platform=node --format=cjs --external:vite --outfile=dist/server.cjs && node -e \"require('fs').cpSync('node_modules/pdfkit/js/data', 'dist/data', { recursive: true })\""
+    "build:docker": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --external:vite --outfile=dist/server.cjs && node -e \"require('fs').cpSync('node_modules/pdfkit/js/data', 'dist/data', { recursive: true })\""
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
