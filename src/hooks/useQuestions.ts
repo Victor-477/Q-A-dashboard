@@ -192,7 +192,7 @@ export function useQuestions() {
     };
   }, [questions, locale, autoTranslateEnabled]);
 
-  const submitQuestion = async (topicNumber: number, text: string, studentName: string) => {
+  const submitQuestion = async (topicNumber: string, text: string, studentName: string) => {
     const res = await fetch('/api/questions', {
       method: 'POST',
       headers: withRoomHeaders({ 'Content-Type': 'application/json' }),

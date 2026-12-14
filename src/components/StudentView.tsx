@@ -7,24 +7,24 @@ import { motion } from 'motion/react';
 interface StudentViewProps {
   questions: Question[];
   studentName: string;
-  onSubmitQuestion: (topicNumber: number, text: string, studentName: string) => Promise<void>;
+  onSubmitQuestion: (topicNumber: string, text: string, studentName: string) => Promise<void>;
   onChangeStudentName: () => void;
 }
 
 export function StudentView({ questions, studentName, onSubmitQuestion, onChangeStudentName }: StudentViewProps) {
   const { t, formatDate } = useI18n();
-  const [topicNumber, setTopicNumber] = useState<number | ''>('');
+  const [topicNumber, setTopicNumber] = useState('');
   const [text, setText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPrevious, setShowPrevious] = useState<Record<string, boolean>>({});
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (typeof topicNumber !== 'number' || !text.trim() || text.length > 500) return;
+    if (!topicNumber.trim() || !text.trim() || text.length > 500) return;
 
     setIsSubmitting(true);
     try {
-      await onSubmitQuestion(topicNumber, text.trim(), studentName);
+      await onSubmitQuestion(topicNumber.trim(), text.trim(), studentName);
       setTopicNumber('');
       setText('');
     } catch (err) {
@@ -66,14 +66,21 @@ export function StudentView({ questions, studentName, onSubmitQuestion, onChange
             <label htmlFor="topic" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
               {t('student.topicLabel')}
             </label>
+            {/*
+              Not type="number". On a number input the arrow keys and the
+              spinner count the value up or down, so a student who typed 3 and
+              then pressed an arrow silently submitted 4 — and a topic written
+              "1,5" or "2.3.1" was discarded outright, leaving the field blank.
+              A topic is a label, so it is taken as typed.
+            */}
             <input
               id="topic"
-              type="number"
-              step="any"
-              min="0"
+              type="text"
+              inputMode="text"
+              maxLength={20}
               required
               value={topicNumber}
-              onChange={(e) => setTopicNumber(e.target.value ? Number(e.target.value) : '')}
+              onChange={(e) => setTopicNumber(e.target.value)}
               placeholder={t('student.topicPlaceholder')}
               className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all outline-none text-gray-900 dark:text-gray-100 dark:placeholder-gray-500"
             />
@@ -100,7 +107,7 @@ export function StudentView({ questions, studentName, onSubmitQuestion, onChange
 
           <button
             type="submit"
-            disabled={isSubmitting || typeof topicNumber !== 'number' || text.length === 0 || text.length > 500}
+            disabled={isSubmitting || topicNumber.trim().length === 0 || text.length === 0 || text.length > 500}
             className="w-full flex items-center justify-center space-x-2 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors"
           >
             <span>{isSubmitting ? t('student.submitting') : t('student.submitButton')}</span>

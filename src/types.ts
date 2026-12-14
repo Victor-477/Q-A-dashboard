@@ -1,6 +1,7 @@
 export interface Question {
   id: string;
-  topicNumber: number;
+  /** The topic as the student wrote it: "3", "1.5", "2.3.1". Kept verbatim. */
+  topicNumber: string;
   studentName: string;
   text: string;
   answer?: string;

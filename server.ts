@@ -385,9 +385,15 @@ async function startServer() {
     const { topicNumber, text } = req.body;
     const studentName = normalizeName(req.body.studentName);
     
+    // The topic is a label the student typed ("3", "1.5", "2.3.1"), not a
+    // quantity. Requiring a number is what pushed the form to
+    // <input type="number">, where the arrow keys and the spinner silently
+    // counted the topic up while the student was still typing.
+    const topic = typeof topicNumber === "string" ? topicNumber.trim() : "";
+
     if (
-      typeof topicNumber !== 'number' ||
-      !Number.isFinite(topicNumber) ||
+      !topic ||
+      topic.length > 20 ||
       typeof text !== "string" ||
       !text.trim() ||
       text.length > 500 ||
@@ -401,7 +407,7 @@ async function startServer() {
       // randomUUID instead of a 7-char random string: ids now have to stay
       // unique across every session kept in the database, not just one run.
       id: randomUUID(),
-      topicNumber,
+      topicNumber: topic,
       studentName,
       text: text.trim(),
       createdAt: new Date().toISOString()

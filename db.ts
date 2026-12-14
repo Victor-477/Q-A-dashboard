@@ -4,7 +4,8 @@ import path from "path";
 
 export interface Question {
   id: string;
-  topicNumber: number;
+  /** The topic as the student wrote it: "3", "1.5", "2.3.1". Kept verbatim. */
+  topicNumber: string;
   studentName: string;
   text: string;
   answer?: string;
@@ -36,7 +37,7 @@ function requireDb() {
 function toQuestion(row: Row): Question {
   return {
     id: String(row.id),
-    topicNumber: Number(row.topic_number),
+    topicNumber: String(row.topic_number),
     studentName: String(row.student_name),
     text: String(row.text),
     answer: row.answer ?? undefined,
@@ -66,7 +67,7 @@ export function initDatabase() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS questions (
       id              TEXT PRIMARY KEY,
-      topic_number    REAL NOT NULL,
+      topic_number    TEXT NOT NULL,
       student_name    TEXT NOT NULL,
       text            TEXT NOT NULL,
       answer          TEXT,
@@ -77,6 +78,8 @@ export function initDatabase() {
       archived        INTEGER NOT NULL DEFAULT 0
     )
   `);
+
+  migrateTopicNumberToText();
 
   db.exec("CREATE INDEX IF NOT EXISTS idx_questions_archived ON questions (archived, created_at)");
 
@@ -186,6 +189,74 @@ export function countActiveSessions() {
 }
 
 /** Questions on the current board, oldest first (the order the UI expects). */
+/**
+ * Rebuilds `questions` with a TEXT topic column.
+ *
+ * The column used to be REAL, which is the whole bug this migration exists for:
+ * SQLite's REAL affinity rewrites anything that parses as a number, so a topic
+ * typed as "1.10" came back as "1.1" — the same string as section 1.1 — and
+ * "007" came back as "7". A topic is a label the teacher chose, not a quantity,
+ * so it is stored exactly as typed.
+ *
+ * SQLite cannot change a column's type in place, so the table is rebuilt. Rows
+ * already stored as REAL are converted once, here, and a database created after
+ * this change skips the work entirely.
+ */
+function migrateTopicNumberToText() {
+  const columns = db.prepare("PRAGMA table_info(questions)").all() as Array<{
+    name: string;
+    type: string;
+  }>;
+  const topic = columns.find(column => column.name === "topic_number");
+
+  if (!topic || topic.type.toUpperCase() === "TEXT") {
+    return;
+  }
+
+  // One transaction: a crash halfway must not leave the table missing.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(`
+      CREATE TABLE questions_migrated (
+        id              TEXT PRIMARY KEY,
+        topic_number    TEXT NOT NULL,
+        student_name    TEXT NOT NULL,
+        text            TEXT NOT NULL,
+        answer          TEXT,
+        previous_answer TEXT,
+        answered_by     TEXT,
+        created_at      TEXT NOT NULL,
+        answered_at     TEXT,
+        archived        INTEGER NOT NULL DEFAULT 0
+      )
+    `);
+    db.exec(`
+      INSERT INTO questions_migrated
+      SELECT id,
+             -- A whole number stored as REAL casts to "7.0", so topic 7 would
+             -- come back reading 7.0. Whole values go through INTEGER first;
+             -- anything already text (a topic SQLite could not parse, such as
+             -- "2.3.1") is copied untouched.
+             CASE
+               WHEN typeof(topic_number) = 'text' THEN topic_number
+               WHEN CAST(topic_number AS INTEGER) = topic_number
+                 THEN CAST(CAST(topic_number AS INTEGER) AS TEXT)
+               ELSE CAST(topic_number AS TEXT)
+             END,
+             student_name, text, answer,
+             previous_answer, answered_by, created_at, answered_at, archived
+      FROM questions
+    `);
+    db.exec("DROP TABLE questions");
+    db.exec("ALTER TABLE questions_migrated RENAME TO questions");
+    db.exec("COMMIT");
+    console.log("[db] Migrated topic_number to TEXT so topics keep the form the student typed.");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function loadActiveQuestions(): Question[] {
   return requireDb()
     .prepare("SELECT * FROM questions WHERE archived = 0 ORDER BY created_at ASC, rowid ASC")
