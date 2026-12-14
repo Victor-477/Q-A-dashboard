@@ -15,6 +15,19 @@ Legacy routes are still supported:
 
 The teacher route requires a password. The student route asks for the student's name on first access and stores it in the browser.
 
+## Screens
+
+| Student | Teacher | Class code |
+| :--- | :--- | :--- |
+| ![Student view](docs/images/v1.2-student.png) | ![Teacher view](docs/images/v1.2-teacher.png) | ![Class code screen](docs/images/v1.2-room-code.png) |
+
+The class-code screen only appears when `QA_ROOM_CODE` is set; see
+[Class Code](#class-code).
+
+For how these screens changed since the first version, with the older
+screenshots side by side, see
+[docs/whats-new-v1.2.md](docs/whats-new-v1.2.md).
+
 ## Data Persistence
 
 Questions and answers are stored in a SQLite database, so nothing is lost when the
@@ -136,6 +149,55 @@ With nothing configured, questions and answers are shown exactly as written.
 When a provider is set, the server translates once per distinct string and
 caches the result for the whole room; if the provider fails or times out, the
 original text is shown rather than an error.
+
+## Class Code
+
+Leaving the board open is the right default on a classroom network: anyone who
+reached the Wi-Fi is already in the room. On a public URL that stops being true,
+so the board can ask for a code once per device.
+
+Set it in the desktop panel (**Class Code**) or with `QA_ROOM_CODE`. While it is
+set, reading the board, posting a question and the live stream all require a
+code; the code is exchanged for a signed token that expires after
+`QA_ROOM_TTL_HOURS` (12 by default). Rotating the code invalidates every token
+at once.
+
+The code is compared in constant time against a commitment derived from runtime
+state, so neither the comparison nor the decision is a plain string match
+sitting in the shipped bundle.
+
+## Protected Builds
+
+Release builds are hardened against automated reverse engineering with
+[`bla-agents`](https://www.npmjs.com/package/bla-agents):
+
+```powershell
+npm run dist:win
+```
+
+That runs `build:release` (no sourcemap), then `harden`, then packages. Three
+things are deliberate:
+
+- **No sourcemap ships.** `dist/` is unpacked from the asar, so a `.map` there
+  would be the complete original TypeScript in cleartext — `build.files`
+  excludes `*.map` and `build:release` never emits one.
+- **Only the server bundle is hardened.** Hardening `dist/assets/*.js` grew it
+  from 390 KB to 14.8 MB, which every student would download. The client holds
+  no secrets; the gate, the password check and the HMAC are server-side.
+- **Intensity is `balanced`, not the default.** `bankrupt` and `maximum` both
+  exhaust an 8 GB heap on the 6.5 MB bundle and die with exit code 134; the
+  script raises the heap to 8 GB and uses `balanced`, which completes with a
+  defense score of 93 and a token amplification of ~344x. The trade-off is that
+  `balanced` does not encode string literals — which is why the room gate
+  derives its comparison from runtime state instead of keeping the code as a
+  plain constant.
+
+`npm run build` still emits a sourcemap and does not harden anything — that is
+the build you want while developing. To undo a hardening applied over `dist/`:
+
+```powershell
+npm run harden:restore
+```
 
 ## Run Locally
 

@@ -18,6 +18,7 @@ const DEFAULT_CONFIG = Object.freeze({
   port: 3000,
   host: '0.0.0.0',
   teacherPasswords: '',
+  roomCode: '',
   enableTls: true,
   translateUrl: '',
   workingDirectory: '',
@@ -68,6 +69,10 @@ const TRANSLATIONS = {
     'config.tls': 'Encrypted Connection (HTTPS)',
     'config.tlsHint': 'Protects the teacher password on the network. Uses a self-signed certificate, so each device shows a one-time browser warning.',
     'config.translateUrl': 'Translation Server (optional)',
+    'config.roomCode': 'Class Code (optional)',
+    'config.roomCodeHint': 'Students type this once per device before they can read or post. Leave empty to let anyone on the network in.',
+    'analytics.db_checking': 'Database: Checking...',
+    'stats.stored': 'Total in Database',
     'config.translateUrlHint': 'LibreTranslate-compatible address. Leave empty to disable translation; nothing is then sent outside this machine.',
     'config.enabled': 'Enabled',
     'config.disabled': 'Disabled',
@@ -95,7 +100,7 @@ const TRANSLATIONS = {
     'analytics.title': 'Runtime Analytics',
     'analytics.cpu': 'CPU Usage',
     'analytics.memory': 'Memory',
-    'analytics.db_stable': 'Database connection: Stable',
+    'analytics.db_stable': 'Database: Responding',
     'analytics.db_disconnected': 'Database connection: Disconnected',
     'logs.title': 'Runtime Activity Logs',
     'logs.subtitle': 'System Console output',
@@ -140,6 +145,10 @@ const TRANSLATIONS = {
     'config.tls': 'Conexão Criptografada (HTTPS)',
     'config.tlsHint': 'Protege a senha do professor na rede. Usa certificado autoassinado, então cada dispositivo mostra um aviso do navegador na primeira vez.',
     'config.translateUrl': 'Servidor de Tradução (opcional)',
+    'config.roomCode': 'Código da Aula (opcional)',
+    'config.roomCodeHint': 'O aluno digita uma vez por dispositivo antes de ler ou enviar. Deixe vazio para liberar quem estiver na rede.',
+    'analytics.db_checking': 'Banco de dados: Verificando...',
+    'stats.stored': 'Total no Banco de Dados',
     'config.translateUrlHint': 'Endereço compatível com LibreTranslate. Deixe vazio para desligar a tradução; nada sai desta máquina.',
     'config.enabled': 'Habilitado',
     'config.disabled': 'Desabilitado',
@@ -167,7 +176,7 @@ const TRANSLATIONS = {
     'analytics.title': 'Métricas do Sistema',
     'analytics.cpu': 'Uso de CPU',
     'analytics.memory': 'Uso de Memória',
-    'analytics.db_stable': 'Conexão do Banco: Estável',
+    'analytics.db_stable': 'Banco de dados: Respondendo',
     'analytics.db_disconnected': 'Conexão do Banco: Desconectada',
     'logs.title': 'Logs de Atividade de Execução',
     'logs.subtitle': 'Saída do console do sistema',
@@ -212,6 +221,10 @@ const TRANSLATIONS = {
     'config.tls': 'Conexión Cifrada (HTTPS)',
     'config.tlsHint': 'Protege la contraseña del profesor en la red. Usa un certificado autofirmado, por lo que cada dispositivo muestra un aviso la primera vez.',
     'config.translateUrl': 'Servidor de Traducción (opcional)',
+    'config.roomCode': 'Código de la Clase (opcional)',
+    'config.roomCodeHint': 'El alumno lo escribe una vez por dispositivo antes de leer o enviar. Déjelo vacío para permitir a cualquiera en la red.',
+    'analytics.db_checking': 'Base de datos: Verificando...',
+    'stats.stored': 'Total en la Base de Datos',
     'config.translateUrlHint': 'Dirección compatible con LibreTranslate. Déjelo vacío para desactivar la traducción; nada sale de esta máquina.',
     'config.enabled': 'Habilitado',
     'config.disabled': 'Deshabilitado',
@@ -239,7 +252,7 @@ const TRANSLATIONS = {
     'analytics.title': 'Métricas del Sistema',
     'analytics.cpu': 'Uso de CPU',
     'analytics.memory': 'Uso de Memoria',
-    'analytics.db_stable': 'Conexión de Base: Estable',
+    'analytics.db_stable': 'Base de datos: Respondiendo',
     'analytics.db_disconnected': 'Conexión de Base: Desconectada',
     'logs.title': 'Registros de Actividad de Ejecución',
     'logs.subtitle': 'Salida de la consola del sistema',
@@ -284,6 +297,10 @@ const TRANSLATIONS = {
     'config.tls': 'Verschlüsselte Verbindung (HTTPS)',
     'config.tlsHint': 'Schützt das Lehrer-Passwort im Netzwerk. Nutzt ein selbstsigniertes Zertifikat, daher zeigt jedes Gerät einmalig eine Browserwarnung.',
     'config.translateUrl': 'Übersetzungsserver (optional)',
+    'config.roomCode': 'Kurscode (optional)',
+    'config.roomCodeHint': 'Schüler geben ihn einmal pro Gerät ein, bevor sie lesen oder posten können. Leer lassen, um alle im Netzwerk zuzulassen.',
+    'analytics.db_checking': 'Datenbank: Wird geprüft...',
+    'stats.stored': 'Gesamt in der Datenbank',
     'config.translateUrlHint': 'LibreTranslate-kompatible Adresse. Leer lassen, um die Übersetzung zu deaktivieren; dann verlässt nichts diesen Rechner.',
     'config.enabled': 'Aktiviert',
     'config.disabled': 'Deaktiviert',
@@ -311,7 +328,7 @@ const TRANSLATIONS = {
     'analytics.title': 'Systemmetriken',
     'analytics.cpu': 'CPU-Auslastung',
     'analytics.memory': 'Speichernutzung',
-    'analytics.db_stable': 'Datenbankverbindung: Stabil',
+    'analytics.db_stable': 'Datenbank: Antwortet',
     'analytics.db_disconnected': 'Datenbankverbindung: Getrennt',
     'logs.title': 'Laufzeit-Aktivitätsprotokolle',
     'logs.subtitle': 'Konsolenausgabe des Systems',
@@ -356,6 +373,10 @@ const TRANSLATIONS = {
     'config.tls': '暗号化接続 (HTTPS)',
     'config.tlsHint': '教師用パスワードをネットワーク上で保護します。自己署名証明書を使うため、各端末で初回に警告が表示されます。',
     'config.translateUrl': '翻訳サーバー (任意)',
+    'config.roomCode': 'クラスコード (任意)',
+    'config.roomCodeHint': '生徒は読み書きの前に端末ごとに一度入力します。空欄ならネットワーク上の誰でも参加できます。',
+    'analytics.db_checking': 'データベース: 確認中...',
+    'stats.stored': 'データベース内の合計',
     'config.translateUrlHint': 'LibreTranslate 互換のアドレス。空欄にすると翻訳は無効になり、このマシンから何も送信されません。',
     'config.enabled': '有効',
     'config.disabled': '無効',
@@ -383,7 +404,7 @@ const TRANSLATIONS = {
     'analytics.title': 'システムメトリクス',
     'analytics.cpu': 'CPU使用率',
     'analytics.memory': 'メモリ使用量',
-    'analytics.db_stable': 'DB接続状態: 正常',
+    'analytics.db_stable': 'データベース: 応答中',
     'analytics.db_disconnected': 'DB接続状態: 切断',
     'logs.title': 'システム実行ログ',
     'logs.subtitle': 'システムコンソール出力',
@@ -416,6 +437,7 @@ const fields = {
   enableAutoTranslate: $('#enableAutoTranslate'),
   enableTls: $('#enableTls'),
   translateUrl: $('#translateUrl'),
+  roomCode: $('#roomCode'),
   teacherPasswords: $('#teacherPasswords'),
   workingDirectory: $('#workingDirectory'),
   dataDirectory: $('#dataDirectory'),
@@ -448,6 +470,10 @@ const el = {
   downloadPdf: $('#downloadPdf'),
   exportIncludeArchived: $('#exportIncludeArchived'),
 
+  // Directory pickers
+  browseWorkingDirectory: $('#browseWorkingDirectory'),
+  browseDataDirectory: $('#browseDataDirectory'),
+
   // Settings actions
   saveSettings: $('#saveSettings'),
   discardSettings: $('#discardSettings'),
@@ -467,7 +493,6 @@ const navItems = $$('.nav-item');
 let currentState = null;
 let hasUnsavedChanges = false;
 let uptimeIntervalId = null;
-let metricsIntervalId = null;
 let statsIntervalId = null;
 let currentLanguage = 'pt';
 
@@ -526,7 +551,7 @@ function translateUI(lang) {
 
   // Update connection status label
   if (currentState) {
-    renderConnectionStatus(currentState.status ?? 'stopped');
+    renderConnectionStatus(currentState.status ?? 'stopped', null);
   }
 }
 
@@ -539,6 +564,8 @@ function readConfig() {
     enableAutoTranslate: fields.enableAutoTranslate?.value === 'true',
     enableTls: fields.enableTls?.value !== 'false',
     translateUrl: fields.translateUrl?.value.trim() ?? '',
+    // Blank means no gate; the server then lets anyone on the network in.
+    roomCode: fields.roomCode?.value.trim() ?? '',
     // Blank is meaningful: the server then uses the password it generated and
     // stored on first run, which it prints to the Activity Logs.
     teacherPasswords: fields.teacherPasswords?.value.trim() ?? '',
@@ -669,22 +696,38 @@ function renderLogs(logs = []) {
   logBox.scrollTop = logBox.scrollHeight;
 }
 
-/** Update DB status details. */
-function renderConnectionStatus(status) {
-  const isRunning = status === 'running';
+/**
+ * Updates the database indicator.
+ *
+ * @param status   service status
+ * @param healthy  true/false once /api/stats has answered — it queries the
+ *                 database, so a successful response is real evidence; null
+ *                 while that is still unknown.
+ *
+ * It previously read "Stable" whenever the process was up, which said nothing
+ * about storage actually working.
+ */
+function renderConnectionStatus(status, healthy) {
   const dbDot = document.getElementById('dbStatusDot');
   const dbText = document.getElementById('dbStatusText');
+  if (!dbDot || !dbText) return;
 
-  if (dbDot && dbText) {
-    const dict = TRANSLATIONS[currentLanguage] || TRANSLATIONS.pt;
-    if (isRunning) {
-      dbDot.className = 'db-status-dot';
-      dbText.textContent = dict['analytics.db_stable'] || 'Database connection: Stable';
-    } else {
-      dbDot.className = 'db-status-dot disconnected';
-      dbText.textContent = dict['analytics.db_disconnected'] || 'Database connection: Disconnected';
-    }
+  const dict = TRANSLATIONS[currentLanguage] || TRANSLATIONS.pt;
+
+  if (status !== 'running' || healthy === false) {
+    dbDot.className = 'db-status-dot disconnected';
+    dbText.textContent = dict['analytics.db_disconnected'] || 'Database: Disconnected';
+    return;
   }
+
+  if (healthy === null || healthy === undefined) {
+    dbDot.className = 'db-status-dot checking';
+    dbText.textContent = dict['analytics.db_checking'] || 'Database: Checking...';
+    return;
+  }
+
+  dbDot.className = 'db-status-dot';
+  dbText.textContent = dict['analytics.db_stable'] || 'Database: Responding';
 }
 
 /** Master state renderer. */
@@ -703,8 +746,10 @@ function renderState(state) {
   if (el.runtimePort) el.runtimePort.textContent = state?.port ?? '-';
 
   setButtonsForStatus(status);
-  renderConnectionStatus(status);
-  startMetricsSimulation(status);
+  renderConnectionStatus(status, null);
+  if (status !== 'running') {
+    renderMetrics(null);
+  }
   startStatsPolling(status);
 
   if (status === 'running') {
@@ -749,44 +794,49 @@ function stopUptimeTimer() {
   if (el.runtimeUptimeDisplay) el.runtimeUptimeDisplay.textContent = '0s';
 }
 
-function startMetricsSimulation(status) {
-  stopMetricsSimulation();
+/**
+ * Renders the CPU and memory gauges from numbers the server reports about
+ * itself (/api/stats -> runtime).
+ *
+ * These used to be Math.random(), which looked convincing and meant nothing.
+ * The values now come from process.cpuUsage() and process.memoryUsage() in the
+ * process actually serving the class, so a gauge that climbs is a real signal.
+ */
+function renderMetrics(runtime) {
+  const cpuBar = document.getElementById('cpuBar');
+  const cpuValue = document.getElementById('cpuValue');
+  const memoryBar = document.getElementById('memoryBar');
+  const memoryValue = document.getElementById('memoryValue');
 
-  const isRunning = status === 'running';
+  if (!runtime) {
+    if (cpuBar) cpuBar.style.width = '0%';
+    if (cpuValue) cpuValue.textContent = '--';
+    if (memoryBar) memoryBar.style.width = '0%';
+    if (memoryValue) memoryValue.textContent = '--';
+    return;
+  }
 
-  const updateMetrics = () => {
-    const cpuVal = isRunning ? Math.floor(Math.random() * 15) + 8 : 0;
-    const memoryUsage = isRunning ? Math.floor(Math.random() * 40) + 240 : 0;
+  // cpuPercent is null on the first sample: a rate needs two readings.
+  if (typeof runtime.cpuPercent === 'number') {
+    if (cpuBar) cpuBar.style.width = `${Math.min(100, runtime.cpuPercent)}%`;
+    if (cpuValue) cpuValue.textContent = `${runtime.cpuPercent.toFixed(1)}%`;
+  } else {
+    if (cpuBar) cpuBar.style.width = '0%';
+    if (cpuValue) cpuValue.textContent = '--';
+  }
 
-    const cpuBar = document.getElementById('cpuBar');
-    const cpuValue = document.getElementById('cpuValue');
-    const memoryBar = document.getElementById('memoryBar');
-    const memoryValue = document.getElementById('memoryValue');
-
-    if (cpuBar) cpuBar.style.width = `${cpuVal}%`;
-    if (cpuValue) cpuValue.textContent = `${cpuVal}%`;
-
-    if (memoryBar) {
-      if (isRunning) {
-        memoryBar.style.width = `${(memoryUsage / 1024) * 100}%`;
-        if (memoryValue) memoryValue.textContent = `${memoryUsage}MB / 1GB`;
-      } else {
-        memoryBar.style.width = `0%`;
-        if (memoryValue) memoryValue.textContent = `0MB / 1GB`;
-      }
-    }
-  };
-
-  updateMetrics();
-  metricsIntervalId = setInterval(updateMetrics, 2000);
-}
-
-function stopMetricsSimulation() {
-  if (metricsIntervalId) {
-    clearInterval(metricsIntervalId);
-    metricsIntervalId = null;
+  const usedMb = runtime.memoryUsedMb ?? 0;
+  if (memoryValue) {
+    memoryValue.textContent = `${usedMb} MB (heap ${runtime.heapUsedMb ?? 0} MB)`;
+  }
+  if (memoryBar) {
+    // No hard ceiling exists for a plain Node process, so the bar is scaled
+    // against 512 MB — comfortably above what a classroom session uses.
+    memoryBar.style.width = `${Math.min(100, (usedMb / 512) * 100)}%`;
   }
 }
+
+
 
 /** Fetch stats from express server REST API when running */
 function startStatsPolling(status) {
@@ -798,6 +848,7 @@ function startStatsPolling(status) {
   const mainStatAnsweredQuestions = document.getElementById('mainStatAnsweredQuestions');
   const mainStatPendingQuestions = document.getElementById('mainStatPendingQuestions');
   const mainStatServerUrl = document.getElementById('mainStatServerUrl');
+  const mainStatStoredQuestions = document.getElementById('mainStatStoredQuestions');
 
   const updateStats = async () => {
     if (!isRunning) {
@@ -822,9 +873,19 @@ function startStatsPolling(status) {
         if (mainStatTotalQuestions) mainStatTotalQuestions.textContent = String(stats.totalQuestions ?? 0);
         if (mainStatAnsweredQuestions) mainStatAnsweredQuestions.textContent = String(stats.answeredQuestions ?? 0);
         if (mainStatPendingQuestions) mainStatPendingQuestions.textContent = String(stats.pendingQuestions ?? 0);
+        if (mainStatStoredQuestions) mainStatStoredQuestions.textContent = String(stats.storedQuestions ?? 0);
+
+        renderMetrics(stats.runtime);
+        // A stats response proves the database answered a query, which is a
+        // real check rather than the old "process is alive, call it stable".
+        renderConnectionStatus('running', true);
+      } else {
+        renderConnectionStatus('running', false);
       }
     } catch (err) {
       console.warn('Failed to poll stats API:', err);
+      renderMetrics(null);
+      renderConnectionStatus('running', false);
     }
   };
 
@@ -925,6 +986,25 @@ function bindEvents() {
     }
   });
 
+  /** Opens the native folder picker and writes the choice into a field. */
+  const bindBrowse = (button, input) => {
+    button?.addEventListener('click', async () => {
+      try {
+        const chosen = await window.qaDashboard.browseDirectory(input?.value ?? '');
+        if (chosen && input) {
+          input.value = chosen;
+          hasUnsavedChanges = true;
+          setButtonsForStatus(currentState?.status ?? 'stopped');
+        }
+      } catch (err) {
+        console.error('Failed to open the folder picker:', err);
+      }
+    });
+  };
+
+  bindBrowse(el.browseWorkingDirectory, fields.workingDirectory);
+  bindBrowse(el.browseDataDirectory, fields.dataDirectory);
+
   el.saveSettings?.addEventListener('click', saveAndMaybeRestart);
 
   el.discardSettings?.addEventListener('click', () => {
@@ -1021,10 +1101,30 @@ function titleCase(str) {
 // 10. Initialisation
 // -----------------------------------------------------------------------------
 
+/**
+ * Fills the two places that show the version.
+ *
+ * Both used to be typed into the markup and had already drifted — the panel
+ * still read v1.1.0 after the 1.2.0 bump. Electron knows its own version, so
+ * ask it.
+ */
+async function renderAppVersion() {
+  try {
+    const version = await window.qaDashboard.getAppVersion();
+    const sidebar = document.getElementById('sidebarVersion');
+    const about = document.getElementById('aboutVersion');
+    if (sidebar) sidebar.textContent = `v${version}-stable`;
+    if (about) about.textContent = `v${version}`;
+  } catch (err) {
+    console.error('Failed to read the app version:', err);
+  }
+}
+
 async function init() {
   loadConfig();
   bindEvents();
   initNavigation();
+  renderAppVersion();
 
   window.qaDashboard.onState(renderState);
   renderState(await window.qaDashboard.getState());

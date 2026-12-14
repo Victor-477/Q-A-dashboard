@@ -443,7 +443,7 @@ export default function App() {
         </AnimatePresence>
       </div>
       <footer className="flex h-[34px] shrink-0 items-center justify-between bg-black dark:bg-gray-950 px-3 text-xs font-semibold text-white">
-        <span>{t('footer.text')} <a href="https://github.com/Victor-477" target="_blank" rel="noopener noreferrer" className="underline hover:text-indigo-300 transition-colors">Victor Samuel</a></span>
+        <span>{t('footer.text').replace('{version}', __APP_VERSION__)} <a href="https://github.com/Victor-477" target="_blank" rel="noopener noreferrer" className="underline hover:text-indigo-300 transition-colors">Victor Samuel</a></span>
       </footer>
     </div>
   );

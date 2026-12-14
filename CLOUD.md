@@ -1,4 +1,4 @@
-# Rodando na nuvem (Fly.io)
+# Rodando na nuvem
 
 Guia para publicar o Q&A Dashboard na internet, para testes com a turma fora da
 rede local.
@@ -211,3 +211,137 @@ mostrar uma. Se houver duas, `fly scale count 1`.
 **`npm run build` falha no Docker.** Use `build:docker`. O script do Windows
 chama o esbuild via `node node_modules/esbuild/bin/esbuild`, que no Linux é o
 binário nativo e não um script JS.
+
+---
+
+# Azure App Service (App Service for Students)
+
+Este projeto já rodou em produção no Azure. O caminho abaixo é o que funcionou,
+com as quatro armadilhas que custaram tempo — leia a seção de armadilhas antes
+de começar, não depois.
+
+## Recursos criados
+
+| Item | Valor usado |
+| :--- | :--- |
+| Grupo de recursos | `rg-qa-board` |
+| Plano | F1 (gratuito), Linux |
+| Região | Brazil South |
+| Runtime | Node 24 LTS |
+| Deploy | GitHub Actions com credencial federada (OIDC) |
+
+## Passo a passo
+
+### 1. Criar o Web App
+
+No portal: **Create a resource → Web App**. Publish `Code`, runtime `Node 24
+LTS`, OS `Linux`, plano `F1 Free`. A região mais próxima no Brasil é Brazil
+South.
+
+### 2. Configurar as variáveis de ambiente
+
+Em **Settings → Environment variables**, antes de qualquer deploy:
+
+| Nome | Valor | Por quê |
+| :--- | :--- | :--- |
+| `NODE_ENV` | `production` | **Obrigatório.** Sem isso o app não sobe (ver armadilhas) |
+| `QA_CLOUD` | `true` | Liga `trust proxy` e a porta fixa que o Azure exige |
+| `QA_DATA_DIR` | `/home/data` | Único caminho que persiste entre reinícios |
+| `QA_ROOM_CODE` | o código da sua aula | Sem isso o quadro fica aberto na internet |
+| `TEACHER_PASSWORDS` | a senha do professor | Senhas separadas por vírgula |
+| `QA_SESSION_TTL_HOURS` | `12` | Validade da sessão do professor |
+| `QA_ROOM_TTL_HOURS` | `12` | Validade do token de sala do aluno |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` | **Obrigatório.** Ver armadilhas |
+
+### 3. Comando de inicialização
+
+Em **Settings → Configuration → Startup Command**:
+
+```
+node server.cjs
+```
+
+Deixe esse campo **vazio** até o primeiro deploy existir. Um comando de
+inicialização apontando para um arquivo que ainda não foi publicado põe o
+contêiner em loop de falha e queima a cota do F1 (ver armadilhas).
+
+### 4. Deploy pelo GitHub Actions
+
+Conecte o repositório em **Deployment → Deployment Center** (o portal cria a
+credencial federada e o workflow). Depois **substitua** o workflow gerado: o
+arquivo do portal não compila nada. O workflow deste repositório
+(`.github/workflows/main_qa-board-aula.yml`) compila no CI e publica só o
+conteúdo de `dist/`.
+
+### 5. Conferir
+
+```powershell
+curl https://SEU-APP.azurewebsites.net/healthz
+```
+
+## As quatro armadilhas
+
+### 1. Sem `NODE_ENV=production` o app nunca sobe (503 permanente)
+
+O `server.ts` tem:
+
+```ts
+if (process.env.NODE_ENV !== "production") await import("vite");
+```
+
+e `vite` é `--external` no bundle, ou seja, não está em `dist/`. O Azure não
+define `NODE_ENV` por conta própria, então o import falha, o processo morre, e o
+contêiner entra em loop de reinício. O sintoma é um 503 que não melhora e um log
+de `Cannot find module 'vite'`. Foi o último bloqueio do deploy.
+
+### 2. `SCM_DO_BUILD_DURING_DEPLOYMENT=true` quebra o deploy
+
+Como o workflow publica apenas o conteúdo de `dist/` (sem `package.json`), o
+Oryx tenta compilar um pacote que não tem nada para compilar e falha com
+`Could not detect any platform in the source directory` e
+`Couldn't detect a version for the platform 'nodejs'`. Deixe `false`: a
+compilação acontece no CI.
+
+### 3. O workflow que o portal gera não compila nada
+
+O workflow do Deployment Center faz checkout, zipa o repositório cru e manda
+para o Azure, contando com a compilação do lado do servidor. Com
+`SCM_DO_BUILD_DURING_DEPLOYMENT=false` (que é o que você quer), nada é
+compilado e o deploy publica fonte TypeScript que o Node não executa.
+Substitua por um workflow que roda `npm ci` e `npm run build:docker` e sobe só
+`dist/`.
+
+### 4. A cota do F1 esgota e bloqueia até o deploy
+
+O F1 dá 60 minutos de CPU por dia. Um contêiner em loop de falha consome isso em
+pouco tempo e o app passa a responder `403 Site Disabled` — e o deploy também
+falha, com `Site Disabled (CODE: 403)`, então você não consegue nem corrigir o
+problema pelo caminho normal. A espera é até o reset diário.
+
+Para saber se é cota, olhe **Status** na página **Overview** do app: ele mostra
+`Cota excedida`. Não confie na página **Quotas** mostrando zero — aqueles
+contadores reiniciam em horários próprios e dão um falso "já liberou".
+
+## O que foi verificado em produção
+
+Rodando na URL pública, com os ajustes acima:
+
+- Gate de sala: 403 sem token na leitura, no POST e no SSE; código errado 403;
+  código correto emite token.
+- Fluxo completo pergunta → resposta → edição, com `previousAnswer`,
+  `answeredBy` e acentuação preservados.
+- SSE (`init`, `new_question`) e exportações XLSX/PDF com token do professor
+  (401 sem token).
+- Arquivamento (`DELETE /api/questions`) e recuperação com `?all=1`.
+- **SQLite em `/home` funciona.** Isso era um risco real: `/home` no Azure é
+  Azure Files (SMB), e o modo WAL do SQLite normalmente não funciona sobre SMB.
+  Na prática funcionou — perguntas, respostas e a sessão do professor
+  sobreviveram a um reinício pelo portal.
+
+## Limite aceito: o app dorme
+
+O F1 não tem Always On. Depois de ~20 minutos sem acesso o app hiberna, e as
+conexões SSE abertas caem junto. Na prática: a primeira pessoa a abrir o quadro
+espera alguns segundos pelo cold start, e quem já estava com a página aberta
+reconecta sozinho. Para uma aula isso é aceitável; se incomodar, o plano B1
+(pago) tem Always On.

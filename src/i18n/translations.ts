@@ -201,7 +201,7 @@ const en: TranslationKeys = {
   'notify.answerEdited': 'The answer for topic {topic} has been updated!',
   'notify.boardCleared': 'The board was cleared for a new session.',
   'error.sseConnection': 'Real-time connection issue. Trying to reconnect...',
-  'footer.text': 'Control Panel - Q&A Dashboard v1.1.0 - Made By',
+  'footer.text': 'Control Panel - Q&A Dashboard v{version} - Made By',
 };
 
 const pt: TranslationKeys = {
@@ -289,7 +289,7 @@ const pt: TranslationKeys = {
   'notify.answerEdited': 'A resposta do tópico {topic} foi atualizada!',
   'notify.boardCleared': 'O quadro foi limpo para uma nova sessão.',
   'error.sseConnection': 'Problema na conexão em tempo real. Tentando reconectar...',
-  'footer.text': 'Painel de Controle - Q&A Dashboard v1.1.0 - Feito por',
+  'footer.text': 'Painel de Controle - Q&A Dashboard v{version} - Feito por',
 };
 
 const es: TranslationKeys = {
@@ -377,7 +377,7 @@ const es: TranslationKeys = {
   'notify.answerEdited': '¡La respuesta del tema {topic} fue actualizada!',
   'notify.boardCleared': 'La pizarra se limpió para una nueva sesión.',
   'error.sseConnection': 'Problema de conexión en tiempo real. Intentando reconectar...',
-  'footer.text': 'Panel de Control - Q&A Dashboard v1.1.0 - Hecho por',
+  'footer.text': 'Panel de Control - Q&A Dashboard v{version} - Hecho por',
 };
 
 const de: TranslationKeys = {
@@ -465,7 +465,7 @@ const de: TranslationKeys = {
   'notify.answerEdited': 'Die Antwort zu Thema {topic} wurde aktualisiert!',
   'notify.boardCleared': 'Die Tafel wurde für eine neue Sitzung geleert.',
   'error.sseConnection': 'Echtzeit-Verbindungsproblem. Versuche, die Verbindung wiederherzustellen...',
-  'footer.text': 'Kontrollzentrum - Q&A Dashboard v1.1.0 - Erstellt von',
+  'footer.text': 'Kontrollzentrum - Q&A Dashboard v{version} - Erstellt von',
 };
 
 const ja: TranslationKeys = {
@@ -553,7 +553,7 @@ const ja: TranslationKeys = {
   'notify.answerEdited': 'トピック {topic} の回答が更新されました！',
   'notify.boardCleared': '新しいセッションのためにボードがクリアされました。',
   'error.sseConnection': 'リアルタイム接続の問題。再接続を試みています...',
-  'footer.text': 'コントロールパネル - Q&A Dashboard v1.1.0 - 作成者',
+  'footer.text': 'コントロールパネル - Q&A Dashboard v{version} - 作成者',
 };
 
 export const translations: Record<Locale, TranslationKeys> = { en, pt, es, de, ja };

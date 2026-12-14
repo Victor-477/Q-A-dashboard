@@ -24,7 +24,7 @@
           </div>
           <div class="sidebar-title">
             <strong data-t="sidebar.admin">Local Q&A Admin</strong>
-            <span class="sidebar-version">v1.1.0-stable</span>
+            <span class="sidebar-version" id="sidebarVersion">v-stable</span>
           </div>
         </div>
 
@@ -165,6 +165,10 @@
                 <strong id="mainStatPendingQuestions">0</strong>
               </div>
               <div class="main-stat-item main-stat-full">
+                <span data-t="stats.stored">Total in Database</span>
+                <strong id="mainStatStoredQuestions">0</strong>
+              </div>
+              <div class="main-stat-item main-stat-full">
                 <span data-t="stats.url">Server URL</span>
                 <strong id="mainStatServerUrl">-</strong>
               </div>
@@ -222,6 +226,12 @@
                 </div>
 
                 <div class="form-group form-full">
+                  <label for="roomCode" data-t="config.roomCode">Class Code (optional)</label>
+                  <input id="roomCode" type="text" placeholder="CLASS-7X2K" />
+                  <small class="form-hint" data-t="config.roomCodeHint">Students must type this code once per device before they can read or post. Leave empty to let anyone on the network in, which is usually fine on a school Wi-Fi.</small>
+                </div>
+
+                <div class="form-group form-full">
                   <label for="translateUrl" data-t="config.translateUrl">Translation Server (optional)</label>
                   <input id="translateUrl" type="text" placeholder="http://libretranslate.local:5000" />
                   <small class="form-hint" data-t="config.translateUrlHint">LibreTranslate-compatible address. Leave empty to disable translation; nothing is then sent outside this machine.</small>
@@ -257,7 +267,7 @@
                     </svg>
                   </div>
                   <input id="workingDirectory" type="text" placeholder="Project directory" />
-                  <button type="button" class="btn btn-browse" onclick="window.electronAPI && window.electronAPI.browseDirectory()" data-t="config.browse">Browse</button>
+                  <button type="button" id="browseWorkingDirectory" class="btn btn-browse" data-t="config.browse">Browse</button>
                 </div>
               </div>
 
@@ -272,6 +282,7 @@
                     </svg>
                   </div>
                   <input id="dataDirectory" type="text" placeholder="%APPDATA%\qa-dashboard\data" />
+                  <button type="button" id="browseDataDirectory" class="btn btn-browse" data-t="config.browse">Browse</button>
                 </div>
                 <small class="form-hint" data-t="config.dataDirectoryHint">Questions are stored here and survive restarts. Leave empty to use the default folder.</small>
               </div>
@@ -475,7 +486,7 @@
       <footer class="footer">
         <span data-t="footer.text">Control Panel</span>
         <span class="footer-sep">•</span>
-        <span>Q&A Dashboard v1.1.0</span>
+        <span>Q&amp;A Dashboard <span id="aboutVersion"></span></span>
         <span class="footer-sep">•</span>
         <span>Made By <a href="https://github.com/Victor-477" target="_blank" rel="noopener noreferrer">Victor Samuel</a></span>
       </footer>

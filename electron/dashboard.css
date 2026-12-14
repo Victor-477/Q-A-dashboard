@@ -1037,6 +1037,12 @@ input:checked + .slider:before {
   background: var(--success);
 }
 
+/* Shown while /api/stats has not answered yet, so the panel does not claim
+   health it has not measured. */
+.db-status-dot.checking {
+  background: var(--amber, #f59e0b);
+}
+
 .db-status-dot.disconnected {
   background: var(--error);
 }

@@ -2,9 +2,18 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {createRequire} from 'module';
+
+// The version shown in the UI comes from package.json. It used to be typed
+// into all five translation files and two places in the Electron panel, and
+// had already drifted: the app still said v1.1.0 after the 1.2.0 bump.
+const {version} = createRequire(import.meta.url)('./package.json');
 
 export default defineConfig(() => {
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(version),
+    },
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

@@ -106,6 +106,7 @@ function normalizeConfig(config = {}) {
     // crosses the classroom network in cleartext.
     enableTls: config.enableTls !== false,
     translateUrl: String(config.translateUrl || '').trim(),
+    roomCode: String(config.roomCode || '').trim(),
     enableAutoTranslate: config.enableAutoTranslate !== false
   };
 }
@@ -201,6 +202,9 @@ function startService(configInput) {
         // which it generates on first run. There is no password in the source.
         TEACHER_PASSWORDS: config.teacherPasswords || '',
         QA_TLS: config.enableTls ? 'auto' : 'off',
+        // Empty means no gate: anyone who reaches the server can take part,
+        // which is the usual expectation on a classroom network.
+        QA_ROOM_CODE: config.roomCode || '',
         // Empty disables translation entirely; no third party is contacted.
         QA_TRANSLATE_URL: config.translateUrl || '',
         ENABLE_AUTO_TRANSLATE: config.enableAutoTranslate ? 'true' : 'false',
@@ -331,6 +335,25 @@ app.on('certificate-error', (event, _webContents, url, _error, _certificate, cal
   }
   callback(false);
 });
+
+/**
+ * Native folder picker for the two directory fields.
+ *
+ * The panel's Browse button used to call window.electronAPI.browseDirectory(),
+ * which never existed — the preload exposes window.qaDashboard. It silently did
+ * nothing for every user who clicked it.
+ */
+ipcMain.handle('service:browse-directory', async (_event, currentPath) => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: 'Escolher pasta',
+    defaultPath: currentPath && String(currentPath).trim() ? String(currentPath) : undefined,
+    properties: ['openDirectory', 'createDirectory']
+  });
+
+  return canceled || filePaths.length === 0 ? null : filePaths[0];
+});
+
+ipcMain.handle('service:app-version', () => app.getVersion());
 
 ipcMain.handle('service:get-state', () => serviceState);
 ipcMain.handle('service:start', (_event, config) => startService(config));

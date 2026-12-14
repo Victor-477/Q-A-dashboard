@@ -27,14 +27,7 @@ import {
 } from "./db";
 import { ensureCertificate, getLanAddresses, isTlsEnabled } from "./tls";
 import { isCloudMode, platformName, warnAboutCloudConfiguration } from "./cloud";
-import {
-  getRoomToken,
-  isRoomCodeRequired,
-  isRoomCodeValid,
-  issueRoomToken,
-  rateLimit,
-  requireRoom
-} from "./access";
+import { getRoomToken, isRoomCodeRequired, isRoomCodeValid, issueRoomToken, rateLimit, requireRoom, summarizeLedgerQuota } from "./access";
 import { isTranslationEnabled, translateBatch, translationProviderHost } from "./translate";
 
 // In-memory mirror of the active board. SQLite is the source of truth; this
@@ -318,12 +311,19 @@ async function startServer() {
 
   // REST endpoints
   app.get("/api/stats", (req, res) => {
+    // Reaching countStoredQuestions() means the database answered a real query,
+    // so the dashboard can report storage health from the response itself
+    // instead of guessing from whether the process is alive.
+    const stored = countStoredQuestions();
+
     res.json({
       connectedClients: clients.size,
       totalQuestions: questions.length,
       answeredQuestions: questions.filter(q => q.answer).length,
       pendingQuestions: questions.filter(q => !q.answer).length,
-      storedQuestions: countStoredQuestions()
+      storedQuestions: stored,
+      runtime: readRuntimeMetrics(),
+      access: summarizeLedgerQuota()
     });
   });
 
@@ -814,6 +814,46 @@ function installShutdownHandlers(server: http.Server | https.Server) {
 }
 
 startServer();
+
+/**
+ * Previous CPU sample, so usage can be reported as a percentage over the
+ * interval between two calls rather than since the process started.
+ */
+let lastCpuSample: { at: number; usage: NodeJS.CpuUsage } | null = null;
+
+/**
+ * Real process metrics for the desktop dashboard.
+ *
+ * The panel used to draw Math.random() values here, which looked plausible and
+ * told the teacher nothing. These come from the process actually serving the
+ * class.
+ */
+function readRuntimeMetrics() {
+  const memory = process.memoryUsage();
+  const now = Date.now();
+  const usage = process.cpuUsage();
+
+  let cpuPercent: number | null = null;
+  if (lastCpuSample) {
+    const elapsedMs = now - lastCpuSample.at;
+    if (elapsedMs > 0) {
+      // cpuUsage() is in microseconds of CPU time across user and system.
+      const usedMicros =
+        usage.user - lastCpuSample.usage.user + (usage.system - lastCpuSample.usage.system);
+      const percent = (usedMicros / 1000 / elapsedMs) * 100;
+      // One core can exceed 100% on multi-core machines; clamp for the gauge.
+      cpuPercent = Math.max(0, Math.min(100, Math.round(percent * 10) / 10));
+    }
+  }
+  lastCpuSample = { at: now, usage };
+
+  return {
+    cpuPercent,
+    memoryUsedMb: Math.round(memory.rss / 1024 / 1024),
+    heapUsedMb: Math.round(memory.heapUsed / 1024 / 1024),
+    uptimeSeconds: Math.round(process.uptime())
+  };
+}
 
 function getPreferredPort(value: string | undefined) {
   const port = Number(value ?? 3000);
