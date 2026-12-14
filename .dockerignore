@@ -20,6 +20,10 @@ data
 .env.*
 !.env.example
 
+# Compose describes how to run the image; it is not part of it.
+compose.yaml
+docker-compose.yml
+
 # Repository noise.
 .git
 .gitignore

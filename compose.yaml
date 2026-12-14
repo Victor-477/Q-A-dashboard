@@ -1,0 +1,37 @@
+# Q&A Dashboard — run the board in a container.
+#
+#   docker compose up -d        start it
+#   docker compose logs -f      watch it (the teacher password is printed once)
+#   docker compose down         stop it, keeping the questions
+#
+# The board is then at http://localhost:8080 — plain HTTP, see the note on TLS
+# in the Dockerfile. Set the two values below before a real class.
+
+services:
+  qa-board:
+    build: .
+    image: qa-board:1.2.0
+    ports:
+      - "8080:8080"
+    environment:
+      # The code students type to get in. Leave it out and the board is open to
+      # anyone who can reach this port.
+      QA_ROOM_CODE: "${QA_ROOM_CODE:-}"
+
+      # Set this, or the server generates a password on first start and stores
+      # it in the database — fine, but you have to read it out of the logs.
+      TEACHER_PASSWORDS: "${TEACHER_PASSWORDS:-}"
+
+      # How long a student stays admitted after typing the code.
+      QA_ROOM_TTL_HOURS: "${QA_ROOM_TTL_HOURS:-12}"
+
+    # Questions live in SQLite under /data. Without this volume every question
+    # and the generated teacher password are lost when the container is
+    # recreated — including by a plain `docker compose up --build`.
+    volumes:
+      - qa-board-data:/data
+
+    restart: unless-stopped
+
+volumes:
+  qa-board-data:

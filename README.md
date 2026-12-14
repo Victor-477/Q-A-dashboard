@@ -220,6 +220,45 @@ npm run dev
 
 By default, the server tries to open at `https://localhost:3000`. If the port is already in use, it automatically tries the next available port and prints the correct URL in the terminal.
 
+## Docker
+
+The repository ships a Dockerfile and a compose file. The image carries only the
+bundled server and the built page — no `node_modules`, no build tooling — which
+is why it is small despite bundling its own Node runtime.
+
+```
+docker compose up -d
+docker compose logs -f
+```
+
+The board is then at `http://localhost:8080`.
+
+Set the class code and the teacher password before a real class; without them
+the board is open to anyone who reaches the port, and the password is generated
+on first start and only printed to the log:
+
+```
+QA_ROOM_CODE=AULA-7X2K TEACHER_PASSWORDS=choose-one docker compose up -d
+```
+
+Questions live in SQLite on the `qa-board-data` volume. Without that volume they
+are lost whenever the container is recreated — including by `up --build`.
+`docker compose down` keeps the volume; `down -v` deletes it.
+
+### The container serves plain HTTP
+
+The image sets `QA_TLS=off`, as a container normally has something in front of
+it terminating HTTPS. Published straight onto a classroom network it means the
+teacher password crosses the wire in cleartext. Put a reverse proxy in front, or
+use the desktop build, which serves HTTPS with its own certificate.
+
+`QA_CLOUD` is not set in the image either. It turns on `trust proxy`, which is
+correct behind a load balancer and harmful without one: the rate limiter would
+believe whatever `X-Forwarded-For` a client sent. Fly, Render, Railway and
+Kubernetes are detected from their own environment markers; on a platform that
+sets none (Azure App Service), set `QA_CLOUD=true` yourself. See
+[CLOUD.md](CLOUD.md).
+
 ## Access From Other Devices On The Network
 
 When the server starts, the terminal shows the available network addresses. Use the IP of the machine running the service, the displayed port, and choose the interface:

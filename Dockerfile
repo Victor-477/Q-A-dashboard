@@ -33,8 +33,20 @@ FROM node:24-alpine AS runtime
 
 WORKDIR /app
 
+# QA_CLOUD is deliberately NOT set here. It turns on `trust proxy`, which is
+# right behind a platform load balancer and wrong for a container published
+# straight onto a network: express would then believe whatever X-Forwarded-For
+# a client sent, giving every request its own rate-limit bucket. Fly, Render,
+# Railway and Kubernetes are detected from their own environment markers, so
+# those deployments still get cloud mode without setting anything. On a platform
+# that sets no marker (Azure App Service), set QA_CLOUD=true yourself.
+#
+# TLS is off because a container serves plain HTTP and something in front of it
+# terminates HTTPS. Published directly on a LAN, the teacher password crosses
+# the network in cleartext — put a reverse proxy in front, or use the desktop
+# build, which serves HTTPS with its own certificate.
 ENV NODE_ENV=production \
-    QA_CLOUD=true \
+    QA_TLS=off \
     QA_DATA_DIR=/data \
     HOST=0.0.0.0 \
     PORT=8080
