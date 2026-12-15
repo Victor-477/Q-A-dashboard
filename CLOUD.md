@@ -225,7 +225,7 @@ de começar, não depois.
 | Item | Valor usado |
 | :--- | :--- |
 | Grupo de recursos | `rg-qa-board` |
-| Plano | F1 (gratuito), Linux |
+| Plano | **B1 Básico**, Linux (começou no F1 gratuito — ver armadilha 5) |
 | Região | Brazil South |
 | Runtime | Node 24 LTS |
 | Deploy | GitHub Actions com credencial federada (OIDC) |
@@ -235,8 +235,12 @@ de começar, não depois.
 ### 1. Criar o Web App
 
 No portal: **Create a resource → Web App**. Publish `Code`, runtime `Node 24
-LTS`, OS `Linux`, plano `F1 Free`. A região mais próxima no Brasil é Brazil
-South.
+LTS`, OS `Linux`. A região mais próxima no Brasil é Brazil South.
+
+Escolha o plano **B1 Básico**, não o `F1 Free`. O gratuito serve para ver o app
+de pé, mas derruba uma aula de verdade — a armadilha 5 explica por quê. Em
+**Settings → Configuration → General settings**, ligue **Always On**; o campo só
+existe a partir do B1.
 
 ### 2. Configurar as variáveis de ambiente
 
@@ -279,7 +283,16 @@ conteúdo de `dist/`.
 curl https://SEU-APP.azurewebsites.net/healthz
 ```
 
-## As quatro armadilhas
+O hostname **não** é `SEU-APP.azurewebsites.net`. O Azure acrescenta um sufixo
+único e a região, e o nome curto não existe no DNS — uma consulta a ele responde
+`Non-existent domain`, o que parece app fora do ar e não é. O valor real está em
+**Overview → Domínio padrão**, no formato:
+
+```
+SEU-APP-<sufixo>.brazilsouth-01.azurewebsites.net
+```
+
+## As cinco armadilhas
 
 ### 1. Sem `NODE_ENV=production` o app nunca sobe (503 permanente)
 
@@ -322,6 +335,30 @@ Para saber se é cota, olhe **Status** na página **Overview** do app: ele mostr
 `Cota excedida`. Não confie na página **Quotas** mostrando zero — aqueles
 contadores reiniciam em horários próprios e dão um falso "já liberou".
 
+### 5. O F1 é incompatível com este app
+
+Esta é a armadilha que não aparece no deploy, e sim no meio da aula. O quadro
+vive de conexões SSE abertas o tempo todo, e o plano gratuito tem dois
+mecanismos que as matam:
+
+**Sem Always On.** O campo existe, mas o portal recusa com *"O Always On requer
+um Plano do Serviço de Aplicativo básico ou superior"*. Sem ele, o Azure
+descarrega o processo após ~20 minutos sem requisições **de entrada**. O
+heartbeat do SSE é do servidor para o cliente, então não conta: numa turma em
+que ninguém pergunta por 20 minutos, o worker cai e derruba todas as conexões de
+uma vez.
+
+**Cota de CPU com parada do site.** A própria página de Cotas avisa: *"Se
+qualquer cota for excedida, o site será interrompido até que essa cota seja
+redefinida."* São duas janelas — 60 minutos por dia e, a pior, **3 minutos a
+cada 5 minutos**. Exportar PDF e trinta alunos carregando o bundle ao mesmo
+tempo são exatamente os picos que estouram isso.
+
+O conserto é subir o plano para **B1 Básico** (~0,02 USD/h, coberto pelo crédito
+do Azure for Students), que elimina a cota e libera o Always On. Lembre que o B1
+cobra por hora **ininterruptamente**: fora do semestre, pare o app ou volte ao
+F1 para não queimar crédito à toa.
+
 ## O que foi verificado em produção
 
 Rodando na URL pública, com os ajustes acima:
@@ -338,10 +375,19 @@ Rodando na URL pública, com os ajustes acima:
   Na prática funcionou — perguntas, respostas e a sessão do professor
   sobreviveram a um reinício pelo portal.
 
-## Limite aceito: o app dorme
+## Quando a conexão cai
 
-O F1 não tem Always On. Depois de ~20 minutos sem acesso o app hiberna, e as
-conexões SSE abertas caem junto. Na prática: a primeira pessoa a abrir o quadro
-espera alguns segundos pelo cold start, e quem já estava com a página aberta
-reconecta sozinho. Para uma aula isso é aceitável; se incomodar, o plano B1
-(pago) tem Always On.
+Com o B1 e Always On o app não hiberna mais, mas queda de rede, reinício por
+deploy e token de sala vencido continuam existindo. O cliente trata os dois
+casos de forma diferente, e a distinção importa:
+
+- **Queda passageira** (servidor reiniciou, Wi-Fi oscilou): o aluno vê
+  *"Tentando reconectar..."* e o quadro volta sozinho, sem recarregar a página.
+  A reconexão tem backoff até 30 s com jitter, para que trinta aparelhos que
+  perderam o mesmo servidor no mesmo instante não voltem todos juntos.
+- **Token recusado** (venceu pelo `QA_ROOM_TTL_HOURS`, ou o professor trocou o
+  código): o aluno volta para a tela de código da aula.
+
+Essa separação é necessária porque o `EventSource` do navegador **não** tenta de
+novo quando a resposta é 403 — ele fecha de vez. Antes disso o quadro ficava
+prometendo reconectar enquanto nada reconectava, e só um F5 resolvia.

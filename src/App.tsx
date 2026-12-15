@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useMemo, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import { StudentView } from './components/StudentView';
 import { TeacherView } from './components/TeacherView';
 import { LanguageSelector } from './components/LanguageSelector';
@@ -52,7 +52,7 @@ export default function App() {
   const [teacherPassword, setTeacherPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const { questions, loading, error, notifications, requiresRoomCode, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
+  const { questions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
   const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
   const [roomCodeDraft, setRoomCodeDraft] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -65,6 +65,15 @@ export default function App() {
   // When the server is published with a room code, a device without a valid
   // token sees only the code screen — including on the teacher route.
   const needsRoomCode = requiresRoomCode && !roomToken;
+
+  // The server turned this device away mid-session (expired token, rotated
+  // code). The hook has already forgotten the token; drop the copy held here
+  // so the code screen comes back instead of a board that can no longer load.
+  useEffect(() => {
+    if (roomRejections > 0) {
+      setRoomTokenState(null);
+    }
+  }, [roomRejections]);
 
   const contentKey = useMemo(() => {
     if (needsRoomCode) return 'room';

@@ -16,6 +16,31 @@ const translationCache = new Map<string, string>();
  * server now owns the provider and the cache; it answers 404 when no provider
  * is configured, in which case the originals are returned unchanged.
  */
+/**
+ * Asks the stream endpoint what it thinks of this device, without holding the
+ * stream open.
+ *
+ * EventSource reports every failure as the same bare `error` event, so a
+ * rejected room token and a server that merely blipped look identical. `fetch`
+ * resolves as soon as the response headers arrive, which is all we need; the
+ * body is aborted immediately so this does not leave a second stream running.
+ */
+async function roomTokenRejected(): Promise<boolean> {
+  const controller = new AbortController();
+  try {
+    const res = await fetch(eventsUrl(), {
+      headers: withRoomHeaders(),
+      signal: controller.signal
+    });
+    return res.status === 403;
+  } catch {
+    // Offline, or the server is down. Not a token problem: keep retrying.
+    return false;
+  } finally {
+    controller.abort();
+  }
+}
+
 async function translateBatch(texts: string[], targetLocale: string): Promise<string[]> {
   if (texts.length === 0) return texts;
 
@@ -54,6 +79,10 @@ export function useQuestions() {
   const [configLoaded, setConfigLoaded] = useState(false);
   // Bumped when the student enters the code, to (re)open the stream.
   const [roomJoins, setRoomJoins] = useState(0);
+  // Bumped when the server turns this device away. The app watches it to put
+  // the room code screen back up: forgetting the stored token is not enough on
+  // its own, because App.tsx keeps the token it read at mount in its own state.
+  const [roomRejections, setRoomRejections] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<{ id: string; message: string }[]>([]);
@@ -65,6 +94,18 @@ export function useQuestions() {
     setTimeout(() => {
       setNotifications(prev => prev.filter(n => n.id !== id));
     }, 5000);
+  }, []);
+
+  /**
+   * Forgets this device's room token and sends the app back to the code screen.
+   *
+   * A device that was admitted can stop being admitted while the board is open:
+   * the token expires on its own (QA_ROOM_TTL_HOURS) and the teacher can rotate
+   * the code mid-class.
+   */
+  const rejectRoomToken = useCallback(() => {
+    clearRoomToken();
+    setRoomRejections(count => count + 1);
   }, []);
 
   // Fetch translation configuration from server on load
@@ -97,49 +138,99 @@ export function useQuestions() {
       return;
     }
 
-    const eventSource = new EventSource(eventsUrl());
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
 
-    eventSource.addEventListener('init', (e) => {
-      const data = JSON.parse(e.data);
-      setQuestions(data);
-      setLoading(false);
-      setError(null);
-    });
+    const connect = () => {
+      if (cancelled) return;
 
-    eventSource.addEventListener('new_question', (e) => {
-      const data = JSON.parse(e.data);
-      setQuestions(prev => {
-        if (prev.some(q => q.id === data.id)) return prev;
-        return [...prev, data];
+      const es = new EventSource(eventsUrl());
+      eventSource = es;
+
+      es.addEventListener('init', (e) => {
+        const data = JSON.parse(e.data);
+        setQuestions(data);
+        setLoading(false);
+        setError(null);
+        attempt = 0;
       });
-      addNotification(t('notify.newQuestion', { topic: data.topicNumber }));
-    });
 
-    eventSource.addEventListener('question_answered', (e) => {
-      const data = JSON.parse(e.data);
-      setQuestions(prev => prev.map(q => q.id === data.id ? data : q));
-      addNotification(t('notify.questionAnswered', { topic: data.topicNumber }));
-    });
+      es.addEventListener('new_question', (e) => {
+        const data = JSON.parse(e.data);
+        setQuestions(prev => {
+          if (prev.some(q => q.id === data.id)) return prev;
+          return [...prev, data];
+        });
+        addNotification(t('notify.newQuestion', { topic: data.topicNumber }));
+      });
 
-    eventSource.addEventListener('question_answer_edited', (e) => {
-      const data = JSON.parse(e.data);
-      setQuestions(prev => prev.map(q => q.id === data.id ? data : q));
-      addNotification(t('notify.answerEdited', { topic: data.topicNumber }));
-    });
+      es.addEventListener('question_answered', (e) => {
+        const data = JSON.parse(e.data);
+        setQuestions(prev => prev.map(q => q.id === data.id ? data : q));
+        addNotification(t('notify.questionAnswered', { topic: data.topicNumber }));
+      });
 
-    eventSource.addEventListener('board_cleared', () => {
-      setQuestions([]);
-      addNotification(t('notify.boardCleared'));
-    });
+      es.addEventListener('question_answer_edited', (e) => {
+        const data = JSON.parse(e.data);
+        setQuestions(prev => prev.map(q => q.id === data.id ? data : q));
+        addNotification(t('notify.answerEdited', { topic: data.topicNumber }));
+      });
 
-    eventSource.onerror = () => {
-      setError(t('error.sseConnection'));
+      es.addEventListener('board_cleared', () => {
+        setQuestions([]);
+        addNotification(t('notify.boardCleared'));
+      });
+
+      es.onerror = () => {
+        if (cancelled) return;
+
+        // The browser retries by itself after a dropped connection, and the
+        // message is true while it does.
+        if (es.readyState === EventSource.CONNECTING) {
+          setError(t('error.sseConnection'));
+          return;
+        }
+
+        // CLOSED: the response was not a 2xx event-stream, so the browser has
+        // given up for good. Before this, the board sat there promising to
+        // reconnect while nothing was reconnecting, and only a reload fixed it.
+        es.close();
+        void recover();
+      };
     };
+
+    const recover = async () => {
+      if (cancelled) return;
+
+      if (await roomTokenRejected()) {
+        if (cancelled) return;
+        // No amount of retrying will get this device back in.
+        setError(null);
+        setLoading(false);
+        rejectRoomToken();
+        return;
+      }
+      if (cancelled) return;
+
+      setError(t('error.sseConnection'));
+      attempt += 1;
+      // Back off to 30s, with jitter: a class is thirty devices that all lost
+      // the same server at the same instant, and they must not come back in
+      // lockstep.
+      const ceiling = Math.min(30_000, 1_000 * 2 ** (attempt - 1));
+      retryTimer = setTimeout(connect, ceiling / 2 + Math.random() * (ceiling / 2));
+    };
+
+    connect();
 
     return () => {
-      eventSource.close();
+      cancelled = true;
+      clearTimeout(retryTimer);
+      eventSource?.close();
     };
-  }, [addNotification, configLoaded, requiresRoomCode, roomJoins, t]);
+  }, [addNotification, configLoaded, rejectRoomToken, requiresRoomCode, roomJoins, t]);
 
   // Translate the board whenever it changes or the locale does.
   useEffect(() => {
@@ -201,7 +292,7 @@ export function useQuestions() {
     if (!res.ok) {
       if (res.status === 403) {
         // The room code was rotated or the token expired: ask for it again.
-        clearRoomToken();
+        rejectRoomToken();
         throw new Error('Room code required');
       }
       if (res.status === 429) {
@@ -256,5 +347,5 @@ export function useQuestions() {
     setRoomJoins(count => count + 1);
   }, []);
 
-  return { questions: translatedQuestions, loading, error, notifications, requiresRoomCode, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
+  return { questions: translatedQuestions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
 }
