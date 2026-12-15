@@ -1,0 +1,62 @@
+# Q&A Dashboard — translation server.
+#
+# Overlay on top of compose.yaml. Start the board with automatic translation:
+#
+#   docker compose -f compose.yaml -f compose.translate.yaml up -d
+#
+# Plain `docker compose up -d` ignores this file, so nobody downloads a
+# translation model who does not want one.
+#
+# Why a separate server at all: the board used to call an undocumented Google
+# endpoint straight from each student's browser, which shipped the class's
+# questions to Google and had no support contract. This keeps the text inside
+# your own network.
+#
+# First start is slow — the container downloads the language models (a few
+# hundred MB) before it answers. Until it does, questions simply appear
+# untranslated and the server logs a warning; nothing breaks.
+
+services:
+  qa-board:
+    # Merged with the environment in compose.yaml, not replacing it.
+    environment:
+      QA_TRANSLATE_URL: "http://libretranslate:5000"
+
+    # Start order only. There is deliberately no health condition: the board is
+    # useful before the models finish loading, and translation falls back to the
+    # original text on its own.
+    depends_on:
+      - libretranslate
+
+  libretranslate:
+    # Unpinned on purpose: LibreTranslate does not publish a tag this project
+    # has been tested against. Pin it to a digest before relying on it for a
+    # term's worth of classes.
+    image: libretranslate/libretranslate:latest
+
+    environment:
+      # Only the five languages the interface offers. Loading every language
+      # costs gigabytes of disk and a much longer first start.
+      LT_LOAD_ONLY: "en,pt,es,de,ja"
+      LT_DISABLE_WEB_UI: "true"
+
+    # Without this the models are downloaded again every time the container is
+    # recreated.
+    #
+    # Mounted at `.local`, not at the models directory further down. A named
+    # volume takes its ownership from the image path it covers, and only
+    # `.local` exists in the image: mounting the deeper path made Docker create
+    # it root-owned, and the container — which runs as uid 1032 — died on start
+    # with `PermissionError: /home/libretranslate/.local/share/argos-translate`.
+    volumes:
+      - libretranslate-models:/home/libretranslate/.local
+
+    # Not published to the host: only the board needs to reach it. Add
+    # `ports: ["5000:5000"]` if you want to test it with curl.
+    expose:
+      - "5000"
+
+    restart: unless-stopped
+
+volumes:
+  libretranslate-models:

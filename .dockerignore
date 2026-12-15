@@ -20,12 +20,16 @@ data
 .env.*
 !.env.example
 
-# Compose describes how to run the image; it is not part of it.
-compose.yaml
+# Compose describes how to run the image; it is not part of it. The glob also
+# covers compose.translate.yaml, the optional translation server.
+compose*.yaml
 docker-compose.yml
 
 # Repository noise.
 .git
+.github
+.bla-hardened
+.bla-state
 .gitignore
 .gitattributes
 *.log

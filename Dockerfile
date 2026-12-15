@@ -53,8 +53,8 @@ ENV NODE_ENV=production \
 
 # The server is bundled into a single file, and pdfkit's font metrics travel
 # with it in dist/data, so the runtime image needs no node_modules at all — not
-# even the ones in "dependencies", which are build tools (vite, react) that the
-# bundle has already consumed. This is what keeps the image small.
+# even the ones in "dependencies", which esbuild has already inlined into the
+# bundle. This is what keeps the image small.
 COPY --from=build /app/dist ./dist
 
 # The volume is mounted here. Creating it first means the server starts cleanly

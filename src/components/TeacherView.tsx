@@ -1,18 +1,20 @@
 import React, { useState, useMemo } from 'react';
 import { Question } from '../types';
-import { CheckCircle, Pencil, Reply, UserRound, History, Eraser } from 'lucide-react';
+import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface TeacherViewProps {
   questions: Question[];
   teacherName?: string;
+  /** Bearer token for the export endpoints, which require teacher access. */
+  teacherToken?: string;
   onSubmitAnswer: (id: string, answer: string) => Promise<void>;
   onEditAnswer: (id: string, answer: string) => Promise<void>;
   onClearBoard: () => Promise<void>;
 }
 
-export function TeacherView({ questions, teacherName, onSubmitAnswer, onEditAnswer, onClearBoard }: TeacherViewProps) {
+export function TeacherView({ questions, teacherName, teacherToken, onSubmitAnswer, onEditAnswer, onClearBoard }: TeacherViewProps) {
   const { t, formatDate } = useI18n();
   const [answeringId, setAnsweringId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -21,6 +23,8 @@ export function TeacherView({ questions, teacherName, onSubmitAnswer, onEditAnsw
   const [filter, setFilter] = useState<'pending' | 'answered' | 'all'>('pending');
   const [isClearing, setIsClearing] = useState(false);
   const [showPrevious, setShowPrevious] = useState<Record<string, boolean>>({});
+  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
+  const [includeArchived, setIncludeArchived] = useState(false);
 
   const filteredQuestions = useMemo(() => {
     let result = questions.slice().reverse();
@@ -87,6 +91,50 @@ export function TeacherView({ questions, teacherName, onSubmitAnswer, onEditAnsw
     }
   };
 
+  /**
+   * Downloads an export.
+   *
+   * These endpoints used to be reachable only from the Electron panel, so a
+   * teacher running the board in the browser — which is how the hosted
+   * deployment is used — had no way to take the class away with them.
+   *
+   * The file cannot be fetched by pointing the browser at the URL: the
+   * endpoints authenticate with a Bearer token, and a plain navigation sends no
+   * headers. So the response is read as a blob and handed to a temporary link.
+   */
+  const downloadExport = async (kind: 'pdf' | 'xlsx') => {
+    if (!teacherToken) return;
+
+    setExporting(kind);
+    try {
+      const path = kind === 'pdf' ? '/api/questions/export/pdf' : '/api/questions/export';
+      const res = await fetch(`${path}${includeArchived ? '?all=1' : ''}`, {
+        headers: { Authorization: `Bearer ${teacherToken}` }
+      });
+      if (!res.ok) {
+        throw new Error(res.status === 401 ? 'Teacher access has expired' : `Export failed (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `qa-log-${stamp}.${kind}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Revoked on the next tick: Safari cancels the download if the object URL
+      // disappears while the click is still being handled.
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (err) {
+      console.error(err);
+      alert(t('teacher.exportError'));
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const pendingCount = questions.filter(q => !q.answer).length;
 
   return (
@@ -106,6 +154,37 @@ export function TeacherView({ questions, teacherName, onSubmitAnswer, onEditAnsw
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {teacherToken && (
+            <>
+              <label className="inline-flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-300 select-none">
+                <input
+                  type="checkbox"
+                  checked={includeArchived}
+                  onChange={(e) => setIncludeArchived(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-gray-300 dark:border-gray-600"
+                />
+                {t('teacher.exportIncludeArchived')}
+              </label>
+              <button
+                type="button"
+                onClick={() => downloadExport('pdf')}
+                disabled={exporting !== null}
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <FileText className="h-4 w-4" />
+                {exporting === 'pdf' ? t('teacher.exporting') : t('teacher.exportPdf')}
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadExport('xlsx')}
+                disabled={exporting !== null}
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Sheet className="h-4 w-4" />
+                {exporting === 'xlsx' ? t('teacher.exporting') : t('teacher.exportXls')}
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={handleClearBoard}

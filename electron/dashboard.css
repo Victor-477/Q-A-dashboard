@@ -602,6 +602,12 @@ a:hover {
 
 .input-password-wrapper input {
   width: 100%;
+}
+
+/* Same specificity trap as the browse wrapper; both types, because the eye
+   toggle switches the field between password and text. */
+.settings-form .input-password-wrapper input[type="password"],
+.settings-form .input-password-wrapper input[type="text"] {
   padding-right: 40px;
 }
 
@@ -637,6 +643,17 @@ a:hover {
 
 .input-browse-wrapper input {
   width: 100%;
+}
+
+/*
+  The room the icon and the Browse button need.
+  `.settings-form input[type="text"]` sets the `padding` shorthand, and an
+  attribute selector outweighs the plain `.input-browse-wrapper input` above, so
+  the shorthand used to win and reset the inset no matter where it was declared:
+  the folder icon sat on top of the first characters of the text. These
+  selectors carry the class as well, so they outrank it.
+*/
+.settings-form .input-browse-wrapper input[type="text"] {
   padding-left: 36px;
   padding-right: 84px;
 }

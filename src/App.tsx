@@ -424,6 +424,7 @@ export default function App() {
                 <TeacherView
                   questions={questions}
                   teacherName={teacherSession?.name}
+                  teacherToken={teacherSession?.token}
                   onSubmitAnswer={handleSubmitAnswer}
                   onEditAnswer={handleEditAnswer}
                   onClearBoard={handleClearBoard}

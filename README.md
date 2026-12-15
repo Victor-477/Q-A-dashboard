@@ -150,6 +150,24 @@ When a provider is set, the server translates once per distinct string and
 caches the result for the whole room; if the provider fails or times out, the
 original text is shown rather than an error.
 
+### Running the provider alongside the board
+
+You do not have to find a LibreTranslate instance yourself. `compose.translate.yaml`
+starts one next to the board and wires `QA_TRANSLATE_URL` for you:
+
+```bash
+docker compose -f compose.yaml -f compose.translate.yaml up -d
+```
+
+Plain `docker compose up -d` ignores that file, so nobody downloads a language
+model who does not want one. Only the five languages the interface offers are
+loaded (`LT_LOAD_ONLY`); loading every language costs gigabytes and a much
+longer first start.
+
+The first start downloads the models before translation answers. Until it
+finishes, questions appear untranslated and the server logs a warning — the
+board itself works throughout.
+
 ## Class Code
 
 Leaving the board open is the right default on a classroom network: anyone who

@@ -78,6 +78,8 @@ const TRANSLATIONS = {
     'config.disabled': 'Disabled',
     'config.password': 'Teacher Password',
     'config.directory': 'Working Directory',
+    'config.directoryPlaceholder': 'Project directory',
+    'config.passwordPlaceholder': 'Leave empty to use the generated password',
     'config.dataDirectory': 'Database Folder',
     'config.dataDirectoryHint': 'Questions are stored here and survive restarts. Leave empty to use the default folder.',
     'config.browse': 'Browse',
@@ -154,6 +156,8 @@ const TRANSLATIONS = {
     'config.disabled': 'Desabilitado',
     'config.password': 'Senha do Professor',
     'config.directory': 'Diretório de Trabalho',
+    'config.directoryPlaceholder': 'Pasta do projeto',
+    'config.passwordPlaceholder': 'Deixe vazio para usar a senha gerada',
     'config.dataDirectory': 'Pasta do Banco de Dados',
     'config.dataDirectoryHint': 'As perguntas são gravadas aqui e sobrevivem a reinicializações. Deixe vazio para usar a pasta padrão.',
     'config.browse': 'Buscar',
@@ -230,6 +234,8 @@ const TRANSLATIONS = {
     'config.disabled': 'Deshabilitado',
     'config.password': 'Contraseña del Profesor',
     'config.directory': 'Directorio de Trabajo',
+    'config.directoryPlaceholder': 'Carpeta del proyecto',
+    'config.passwordPlaceholder': 'Déjalo vacío para usar la contraseña generada',
     'config.dataDirectory': 'Carpeta de la Base de Datos',
     'config.dataDirectoryHint': 'Las preguntas se guardan aquí y sobreviven a los reinicios. Déjelo vacío para usar la carpeta predeterminada.',
     'config.browse': 'Buscar',
@@ -306,6 +312,8 @@ const TRANSLATIONS = {
     'config.disabled': 'Deaktiviert',
     'config.password': 'Lehrer-Passwort',
     'config.directory': 'Arbeitsverzeichnis',
+    'config.directoryPlaceholder': 'Projektordner',
+    'config.passwordPlaceholder': 'Leer lassen, um das erzeugte Passwort zu verwenden',
     'config.dataDirectory': 'Datenbankordner',
     'config.dataDirectoryHint': 'Fragen werden hier gespeichert und überstehen Neustarts. Leer lassen, um den Standardordner zu verwenden.',
     'config.browse': 'Durchsuchen',
@@ -382,6 +390,8 @@ const TRANSLATIONS = {
     'config.disabled': '無効',
     'config.password': '教師用パスワード',
     'config.directory': '作業ディレクトリ',
+    'config.directoryPlaceholder': 'プロジェクトフォルダ',
+    'config.passwordPlaceholder': '空欄のままにすると生成されたパスワードを使用します',
     'config.dataDirectory': 'データベースフォルダ',
     'config.dataDirectoryHint': '質問はここに保存され、再起動後も保持されます。空欄の場合は既定のフォルダを使用します。',
     'config.browse': '参照',
@@ -524,6 +534,15 @@ function loadConfig() {
 /** Translate all DOM elements containing data-t attributes. */
 function translateUI(lang) {
   const dict = TRANSLATIONS[lang] || TRANSLATIONS.pt;
+
+  // Placeholders are not text nodes, so the loop below never reached them and
+  // every hint inside a field stayed in English whatever the language was.
+  $$('[data-t-placeholder]').forEach(elem => {
+    const key = elem.dataset.tPlaceholder;
+    if (dict[key]) {
+      elem.placeholder = dict[key];
+    }
+  });
 
   // Translate static text elements
   $$('[data-t]').forEach(elem => {

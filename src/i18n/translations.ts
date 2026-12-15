@@ -59,6 +59,7 @@ type TranslationKeys = {
   'student.newQuestion': string;
   'student.topicLabel': string;
   'student.topicPlaceholder': string;
+  'student.topicHint': string;
   'student.questionLabel': string;
   'student.questionPlaceholder': string;
   'student.submitButton': string;
@@ -98,6 +99,11 @@ type TranslationKeys = {
   'teacher.showPrevious': string;
   'teacher.hidePrevious': string;
   'teacher.previousVersion': string;
+  'teacher.exportPdf': string;
+  'teacher.exportXls': string;
+  'teacher.exporting': string;
+  'teacher.exportIncludeArchived': string;
+  'teacher.exportError': string;
   'teacher.clearBoard': string;
   'teacher.clearBoardConfirm': string;
   'teacher.clearBoardError': string;
@@ -152,8 +158,9 @@ const en: TranslationKeys = {
   'teacherLogin.errorNetwork': 'Could not validate access right now.',
   'student.label': 'Student',
   'student.newQuestion': 'New Question',
-  'student.topicLabel': 'Topic Number',
-  'student.topicPlaceholder': 'Example: 1.5',
+  'student.topicLabel': 'Test Topic Number',
+  'student.topicPlaceholder': 'Example: 3.2',
+  'student.topicHint': 'Copy the number exactly as it appears on the test. Do not number your questions in sequence.',
   'student.questionLabel': 'Your question',
   'student.questionPlaceholder': 'Describe what you did not understand about this topic...',
   'student.submitButton': 'Submit Question',
@@ -193,6 +200,11 @@ const en: TranslationKeys = {
   'teacher.showPrevious': 'Show previous version',
   'teacher.hidePrevious': 'Hide previous version',
   'teacher.previousVersion': 'Previous version',
+  'teacher.exportPdf': 'PDF',
+  'teacher.exportXls': 'Excel',
+  'teacher.exporting': 'Preparing...',
+  'teacher.exportIncludeArchived': 'Include previous sessions',
+  'teacher.exportError': 'Could not generate the file. Check that teacher access is still valid.',
   'teacher.clearBoard': 'Clear board',
   'teacher.clearBoardConfirm': 'Clear the board for a new class? The {count} questions on screen stay saved in the database and remain available in the full export.',
   'teacher.clearBoardError': 'Could not clear the board.',
@@ -240,8 +252,9 @@ const pt: TranslationKeys = {
   'teacherLogin.errorNetwork': 'Não foi possível validar o acesso agora.',
   'student.label': 'Aluno',
   'student.newQuestion': 'Nova Pergunta',
-  'student.topicLabel': 'Número do Tópico',
-  'student.topicPlaceholder': 'Exemplo: 1.5',
+  'student.topicLabel': 'Número do Tópico da Prova',
+  'student.topicPlaceholder': 'Exemplo: 3.2',
+  'student.topicHint': 'Copie o número exatamente como está na prova. Não numere suas perguntas em sequência.',
   'student.questionLabel': 'Sua pergunta',
   'student.questionPlaceholder': 'Descreva o que você não entendeu sobre este tópico...',
   'student.submitButton': 'Enviar Pergunta',
@@ -281,6 +294,11 @@ const pt: TranslationKeys = {
   'teacher.showPrevious': 'Mostrar versão anterior',
   'teacher.hidePrevious': 'Ocultar versão anterior',
   'teacher.previousVersion': 'Versão anterior',
+  'teacher.exportPdf': 'PDF',
+  'teacher.exportXls': 'Excel',
+  'teacher.exporting': 'Preparando...',
+  'teacher.exportIncludeArchived': 'Incluir sessões anteriores',
+  'teacher.exportError': 'Não foi possível gerar o arquivo. Verifique se o acesso do professor ainda é válido.',
   'teacher.clearBoard': 'Limpar quadro',
   'teacher.clearBoardConfirm': 'Limpar o quadro para uma nova aula? As {count} perguntas na tela continuam salvas no banco de dados e seguem disponíveis na exportação completa.',
   'teacher.clearBoardError': 'Não foi possível limpar o quadro.',
@@ -328,8 +346,9 @@ const es: TranslationKeys = {
   'teacherLogin.errorNetwork': 'No se pudo validar el acceso en este momento.',
   'student.label': 'Estudiante',
   'student.newQuestion': 'Nueva Pregunta',
-  'student.topicLabel': 'Número del Tema',
-  'student.topicPlaceholder': 'Ejemplo: 1.5',
+  'student.topicLabel': 'Número del Tema del Examen',
+  'student.topicPlaceholder': 'Ejemplo: 3.2',
+  'student.topicHint': 'Copia el número tal como aparece en el examen. No numeres tus preguntas en secuencia.',
   'student.questionLabel': 'Tu pregunta',
   'student.questionPlaceholder': 'Describe lo que no entendiste sobre este tema...',
   'student.submitButton': 'Enviar Pregunta',
@@ -369,6 +388,11 @@ const es: TranslationKeys = {
   'teacher.showPrevious': 'Mostrar versión anterior',
   'teacher.hidePrevious': 'Ocultar versión anterior',
   'teacher.previousVersion': 'Versión anterior',
+  'teacher.exportPdf': 'PDF',
+  'teacher.exportXls': 'Excel',
+  'teacher.exporting': 'Preparando...',
+  'teacher.exportIncludeArchived': 'Incluir sesiones anteriores',
+  'teacher.exportError': 'No se pudo generar el archivo. Comprueba que el acceso del profesor siga siendo válido.',
   'teacher.clearBoard': 'Limpiar pizarra',
   'teacher.clearBoardConfirm': '¿Limpiar la pizarra para una nueva clase? Las {count} preguntas en pantalla siguen guardadas en la base de datos y continúan disponibles en la exportación completa.',
   'teacher.clearBoardError': 'No se pudo limpiar la pizarra.',
@@ -416,8 +440,9 @@ const de: TranslationKeys = {
   'teacherLogin.errorNetwork': 'Der Zugang konnte jetzt nicht überprüft werden.',
   'student.label': 'Schüler',
   'student.newQuestion': 'Neue Frage',
-  'student.topicLabel': 'Themennummer',
-  'student.topicPlaceholder': 'Beispiel: 1.5',
+  'student.topicLabel': 'Themennummer der Prüfung',
+  'student.topicPlaceholder': 'Beispiel: 3.2',
+  'student.topicHint': 'Übernimm die Nummer genau so, wie sie in der Prüfung steht. Nummeriere deine Fragen nicht fortlaufend.',
   'student.questionLabel': 'Ihre Frage',
   'student.questionPlaceholder': 'Beschreiben Sie, was Sie zu diesem Thema nicht verstanden haben...',
   'student.submitButton': 'Frage absenden',
@@ -457,6 +482,11 @@ const de: TranslationKeys = {
   'teacher.showPrevious': 'Vorherige Version anzeigen',
   'teacher.hidePrevious': 'Vorherige Version ausblenden',
   'teacher.previousVersion': 'Vorherige Version',
+  'teacher.exportPdf': 'PDF',
+  'teacher.exportXls': 'Excel',
+  'teacher.exporting': 'Wird vorbereitet...',
+  'teacher.exportIncludeArchived': 'Frühere Sitzungen einbeziehen',
+  'teacher.exportError': 'Die Datei konnte nicht erstellt werden. Prüfe, ob der Lehrkraft-Zugang noch gültig ist.',
   'teacher.clearBoard': 'Tafel leeren',
   'teacher.clearBoardConfirm': 'Die Tafel für eine neue Stunde leeren? Die {count} angezeigten Fragen bleiben in der Datenbank gespeichert und stehen im vollständigen Export weiterhin zur Verfügung.',
   'teacher.clearBoardError': 'Die Tafel konnte nicht geleert werden.',
@@ -504,8 +534,9 @@ const ja: TranslationKeys = {
   'teacherLogin.errorNetwork': '現在アクセスを検証できません。',
   'student.label': '生徒',
   'student.newQuestion': '新しい質問',
-  'student.topicLabel': 'トピック番号',
-  'student.topicPlaceholder': '例: 1.5',
+  'student.topicLabel': '試験のトピック番号',
+  'student.topicPlaceholder': '例: 3.2',
+  'student.topicHint': '試験に記載されている番号をそのまま入力してください。質問に連番を付けないでください。',
   'student.questionLabel': 'あなたの質問',
   'student.questionPlaceholder': 'このトピックについて理解できなかった点を記述してください...',
   'student.submitButton': '質問を送信',
@@ -545,6 +576,11 @@ const ja: TranslationKeys = {
   'teacher.showPrevious': '以前のバージョンを表示',
   'teacher.hidePrevious': '以前のバージョンを非表示',
   'teacher.previousVersion': '以前のバージョン',
+  'teacher.exportPdf': 'PDF',
+  'teacher.exportXls': 'Excel',
+  'teacher.exporting': '準備中...',
+  'teacher.exportIncludeArchived': '過去のセッションを含める',
+  'teacher.exportError': 'ファイルを生成できませんでした。教師アクセスが有効か確認してください。',
   'teacher.clearBoard': 'ボードをクリア',
   'teacher.clearBoardConfirm': '新しい授業のためにボードをクリアしますか？表示中の {count} 件の質問はデータベースに保存されたままで、全体エクスポートから引き続き取得できます。',
   'teacher.clearBoardError': 'ボードをクリアできませんでした。',
