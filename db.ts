@@ -4,6 +4,8 @@ import path from "path";
 
 export interface Question {
   id: string;
+  /** Which room the question was asked in. */
+  roomId: string;
   /** The topic as the student wrote it: "3", "1.5", "2.3.1". Kept verbatim. */
   topicNumber: string;
   studentName: string;
@@ -14,6 +16,23 @@ export interface Question {
   createdAt: string;
   answeredAt?: string;
 }
+
+export interface Room {
+  id: string;
+  name: string;
+  /** What a student types to get in. Empty means the room is open. */
+  code: string;
+  createdAt: string;
+  archived: boolean;
+}
+
+/**
+ * The room every question belonged to before rooms existed, and the one the
+ * QA_ROOM_CODE environment variable still drives. Keeping it under a fixed id
+ * means an existing database needs no row rewritten: the column is added with
+ * this as its default.
+ */
+export const DEFAULT_ROOM_ID = "default";
 
 type Row = Record<string, any>;
 
@@ -34,9 +53,20 @@ function requireDb() {
   return db;
 }
 
+function toRoom(row: Row): Room {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    code: String(row.code ?? ""),
+    createdAt: String(row.created_at),
+    archived: Number(row.archived) === 1
+  };
+}
+
 function toQuestion(row: Row): Question {
   return {
     id: String(row.id),
+    roomId: String(row.room_id ?? DEFAULT_ROOM_ID),
     topicNumber: String(row.topic_number),
     studentName: String(row.student_name),
     text: String(row.text),
@@ -81,7 +111,29 @@ export function initDatabase() {
 
   migrateTopicNumberToText();
 
-  db.exec("CREATE INDEX IF NOT EXISTS idx_questions_archived ON questions (archived, created_at)");
+  // A board used to be a single room, so the column did not exist. Rooms are
+  // created here before the backfill so the default room is a real row other
+  // queries can join against.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS rooms (
+      id         TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      code       TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      archived   INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+
+  // Two rooms sharing a code would make the code ambiguous, and a student's
+  // token is bound to whichever room the code resolved to. NOCASE because a
+  // student typing "aula-7x2k" means the same room as "AULA-7X2K".
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_rooms_code ON rooms (code COLLATE NOCASE) WHERE code <> ''"
+  );
+
+  migrateQuestionsToRooms();
+
+  db.exec("CREATE INDEX IF NOT EXISTS idx_questions_archived ON questions (room_id, archived, created_at)");
 
   // Teacher sessions live here rather than in a Map so a restart does not log
   // the teacher out mid-class. Unlike the questions table they expire, so a
@@ -202,6 +254,41 @@ export function countActiveSessions() {
  * already stored as REAL are converted once, here, and a database created after
  * this change skips the work entirely.
  */
+/**
+ * Gives every question a room.
+ *
+ * Adding the column with a constant default is enough: SQLite fills existing
+ * rows in place, so a database holding a term's questions is not rewritten.
+ * The default room is created first, and carries whatever QA_ROOM_CODE says,
+ * so a board that was gated by that variable stays gated by it and the
+ * students already admitted keep working.
+ */
+function migrateQuestionsToRooms() {
+  const configuredCode = (process.env.QA_ROOM_CODE ?? "").trim();
+
+  const existing = db!
+    .prepare("SELECT id FROM rooms WHERE id = ?")
+    .get(DEFAULT_ROOM_ID) as { id?: string } | undefined;
+
+  if (!existing?.id) {
+    db!
+      .prepare("INSERT INTO rooms (id, name, code, created_at, archived) VALUES (?, ?, ?, ?, 0)")
+      .run(DEFAULT_ROOM_ID, "Main board", configuredCode, new Date().toISOString());
+  } else {
+    // The variable stays the authority for this one room, so changing it in the
+    // panel or the environment still rotates the code as it always did.
+    db!.prepare("UPDATE rooms SET code = ? WHERE id = ?").run(configuredCode, DEFAULT_ROOM_ID);
+  }
+
+  const columns = db!.prepare("PRAGMA table_info(questions)").all() as Array<{ name: string }>;
+  if (columns.some(column => column.name === "room_id")) {
+    return;
+  }
+
+  db!.exec(`ALTER TABLE questions ADD COLUMN room_id TEXT NOT NULL DEFAULT '${DEFAULT_ROOM_ID}'`);
+  console.log("[db] Added room_id to questions; existing questions belong to the main board.");
+}
+
 function migrateTopicNumberToText() {
   const columns = db.prepare("PRAGMA table_info(questions)").all() as Array<{
     name: string;
@@ -257,29 +344,116 @@ function migrateTopicNumberToText() {
   }
 }
 
-export function loadActiveQuestions(): Question[] {
+// ------------------------------------------------------------------- rooms
+
+/** Rooms, newest last. Archived ones are left out unless asked for. */
+export function listRooms(includeArchived = false): Room[] {
+  const sql = includeArchived
+    ? "SELECT * FROM rooms ORDER BY created_at ASC"
+    : "SELECT * FROM rooms WHERE archived = 0 ORDER BY created_at ASC";
+  return requireDb().prepare(sql).all().map(toRoom);
+}
+
+export function findRoomById(id: string): Room | null {
+  const row = requireDb().prepare("SELECT * FROM rooms WHERE id = ?").get(id) as Row | undefined;
+  return row ? toRoom(row) : null;
+}
+
+/**
+ * The room a code opens.
+ *
+ * An empty code never matches: that would let a student with no code at all
+ * walk into whichever room happens to be open, and a code is what separates
+ * one class from another.
+ */
+export function findRoomByCode(code: string): Room | null {
+  const trimmed = code.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const row = requireDb()
+    .prepare("SELECT * FROM rooms WHERE code <> '' AND code = ? COLLATE NOCASE AND archived = 0")
+    .get(trimmed) as Row | undefined;
+  return row ? toRoom(row) : null;
+}
+
+export function insertRoom(room: Room) {
+  requireDb()
+    .prepare("INSERT INTO rooms (id, name, code, created_at, archived) VALUES (?, ?, ?, ?, ?)")
+    .run(room.id, room.name, room.code, room.createdAt, room.archived ? 1 : 0);
+}
+
+export function updateRoom(id: string, fields: { name?: string; code?: string }) {
+  const room = findRoomById(id);
+  if (!room) {
+    return null;
+  }
+  const name = fields.name?.trim() || room.name;
+  const code = fields.code === undefined ? room.code : fields.code.trim();
+  requireDb().prepare("UPDATE rooms SET name = ?, code = ? WHERE id = ?").run(name, code, id);
+  return findRoomById(id);
+}
+
+/**
+ * Closes a room without deleting its questions, which stay available to the
+ * "include previous sessions" export. The main board cannot be archived: it is
+ * where a board with no rooms configured still lives.
+ */
+export function archiveRoom(id: string) {
+  if (id === DEFAULT_ROOM_ID) {
+    return false;
+  }
+  const result = requireDb().prepare("UPDATE rooms SET archived = 1 WHERE id = ?").run(id);
+  return Number(result.changes) > 0;
+}
+
+export function codeIsTaken(code: string, exceptRoomId?: string) {
+  const trimmed = code.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const row = requireDb()
+    .prepare("SELECT id FROM rooms WHERE code <> '' AND code = ? COLLATE NOCASE")
+    .get(trimmed) as { id?: string } | undefined;
+  return Boolean(row?.id) && row?.id !== exceptRoomId;
+}
+
+// --------------------------------------------------------------- questions
+
+export function loadActiveQuestions(roomId: string): Question[] {
+  return requireDb()
+    .prepare(
+      "SELECT * FROM questions WHERE room_id = ? AND archived = 0 ORDER BY created_at ASC, rowid ASC"
+    )
+    .all(roomId)
+    .map(toQuestion);
+}
+
+/** Every active question in every room, for restoring the board at startup. */
+export function loadAllActiveQuestions(): Question[] {
   return requireDb()
     .prepare("SELECT * FROM questions WHERE archived = 0 ORDER BY created_at ASC, rowid ASC")
     .all()
     .map(toQuestion);
 }
 
-/** Every question ever stored, including archived sessions. */
-export function loadAllQuestions(): Question[] {
+/** Every question ever stored in a room, including archived sessions. */
+export function loadAllQuestions(roomId: string): Question[] {
   return requireDb()
-    .prepare("SELECT * FROM questions ORDER BY created_at ASC, rowid ASC")
-    .all()
+    .prepare("SELECT * FROM questions WHERE room_id = ? ORDER BY created_at ASC, rowid ASC")
+    .all(roomId)
     .map(toQuestion);
 }
 
 export function insertQuestion(question: Question) {
   requireDb()
     .prepare(
-      `INSERT INTO questions (id, topic_number, student_name, text, created_at, archived)
-       VALUES (?, ?, ?, ?, ?, 0)`
+      `INSERT INTO questions (id, room_id, topic_number, student_name, text, created_at, archived)
+       VALUES (?, ?, ?, ?, ?, ?, 0)`
     )
     .run(
       question.id,
+      question.roomId,
       question.topicNumber,
       question.studentName,
       question.text,
@@ -308,8 +482,10 @@ export function updateAnswer(question: Question) {
  * and remain available through the "include previous sessions" export.
  * Returns how many questions were archived.
  */
-export function archiveActiveQuestions() {
-  const result = requireDb().prepare("UPDATE questions SET archived = 1 WHERE archived = 0").run();
+export function archiveActiveQuestions(roomId: string) {
+  const result = requireDb()
+    .prepare("UPDATE questions SET archived = 1 WHERE room_id = ? AND archived = 0")
+    .run(roomId);
   return Number(result.changes);
 }
 

@@ -1,13 +1,14 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import { StudentView } from './components/StudentView';
 import { TeacherView } from './components/TeacherView';
+import { RoomSelector } from './components/RoomSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { ThemeToggle } from './components/ThemeToggle';
 import { useQuestions } from './hooks/useQuestions';
 import { useI18n } from './i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
 import { Bell, GraduationCap, KeyRound, LockKeyhole, LogOut, UserRound } from 'lucide-react';
-import { getRoomToken, joinRoom } from './lib/room';
+import { getRoomToken, getJoinedRoom, joinRoom, RoomSummary } from './lib/room';
 
 type AppRole = 'student' | 'teacher' | 'selector';
 
@@ -54,6 +55,9 @@ export default function App() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const { questions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
   const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
+  // Which room the stored token belongs to, so the teacher's header can name it
+  // after a reload without asking the server again.
+  const [joinedRoom, setJoinedRoom] = useState(() => getJoinedRoom());
   const [roomCodeDraft, setRoomCodeDraft] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
   const [isJoiningRoom, setIsJoiningRoom] = useState(false);
@@ -82,6 +86,26 @@ export default function App() {
     return isStudentIdentified ? 'student' : 'student-login';
   }, [isStudentIdentified, isTeacherAuthenticated, needsRoomCode, role]);
 
+  /**
+   * Moves the teacher to another classroom.
+   *
+   * Entering the room by its code rather than by its id on a teacher-only path
+   * keeps one gate in the system: the token this device ends up with is signed
+   * over that one room, so nothing on screen can come from another class.
+   */
+  const handleRoomSwitch = async (room: RoomSummary): Promise<boolean> => {
+    const joined = await joinRoom(room.code);
+    if (!joined) {
+      return false;
+    }
+    setRoomTokenState(getRoomToken());
+    setJoinedRoom(joined);
+    // Reopens the stream against the new room, so the board on screen is
+    // replaced rather than mixed with the questions of the room just left.
+    notifyRoomJoined();
+    return true;
+  };
+
   const handleRoomJoin = async (e: FormEvent) => {
     e.preventDefault();
     const code = roomCodeDraft.trim();
@@ -90,8 +114,10 @@ export default function App() {
     setRoomError(null);
     setIsJoiningRoom(true);
     try {
-      if (await joinRoom(code)) {
+      const room = await joinRoom(code);
+      if (room) {
         setRoomTokenState(getRoomToken());
+        setJoinedRoom(room);
         setRoomCodeDraft('');
         // Opens the event stream now that this device is admitted.
         notifyRoomJoined();
@@ -425,6 +451,14 @@ export default function App() {
                   questions={questions}
                   teacherName={teacherSession?.name}
                   teacherToken={teacherSession?.token}
+                  roomSelector={teacherSession?.token ? (
+                    <RoomSelector
+                      teacherToken={teacherSession.token}
+                      currentRoomId={joinedRoom?.id}
+                      currentRoomName={joinedRoom?.name}
+                      onSwitch={handleRoomSwitch}
+                    />
+                  ) : null}
                   onSubmitAnswer={handleSubmitAnswer}
                   onEditAnswer={handleEditAnswer}
                   onClearBoard={handleClearBoard}

@@ -21,6 +21,10 @@ services:
     # Merged with the environment in compose.yaml, not replacing it.
     environment:
       QA_TRANSLATE_URL: "http://libretranslate:5000"
+      # The second source, tried when the first one stops answering. The server
+      # holds a failing source back for a minute, moves to this one, and returns
+      # on its own once the first answers again.
+      QA_TRANSLATE_FALLBACK_URL: "http://libretranslate-backup:5000"
 
     # Start order only. There is deliberately no health condition: the board is
     # useful before the models finish loading, and translation falls back to the
@@ -35,9 +39,13 @@ services:
     image: libretranslate/libretranslate:latest
 
     environment:
-      # Only the five languages the interface offers. Loading every language
-      # costs gigabytes of disk and a much longer first start.
-      LT_LOAD_ONLY: "en,pt,es,de,ja"
+      # Only the languages the interface offers. Loading every language costs
+      # gigabytes of disk and a much longer first start.
+      #
+      # `zh` is Simplified Chinese and `zt` is Traditional — LibreTranslate's
+      # own codes, which the server maps the interface's zh-Hans and zh-Hant
+      # to, since neither of those is a code the provider knows.
+      LT_LOAD_ONLY: "en,pt,es,de,ja,zh,zt"
       LT_DISABLE_WEB_UI: "true"
 
     # Without this the models are downloaded again every time the container is
@@ -58,5 +66,29 @@ services:
 
     restart: unless-stopped
 
+  # The standby translator.
+  #
+  # Its own container and its own model volume on purpose: a translator fails by
+  # running out of memory while loading a model, by crashing, or by sitting on a
+  # half-downloaded model set — and a standby sharing the broken copy would fail
+  # the same way. The cost is a second model download: about 1.3 GB for the five
+  # original languages, more with Chinese added. Comment this service and
+  # QA_TRANSLATE_FALLBACK_URL out to run with a single translator.
+  libretranslate-backup:
+    image: libretranslate/libretranslate:latest
+
+    environment:
+      LT_LOAD_ONLY: "en,pt,es,de,ja,zh,zt"
+      LT_DISABLE_WEB_UI: "true"
+
+    volumes:
+      - libretranslate-backup-models:/home/libretranslate/.local
+
+    expose:
+      - "5000"
+
+    restart: unless-stopped
+
 volumes:
   libretranslate-models:
+  libretranslate-backup-models:

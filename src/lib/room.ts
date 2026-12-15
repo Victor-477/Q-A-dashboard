@@ -47,8 +47,56 @@ export function eventsUrl(): string {
   return token ? `/api/events?room=${encodeURIComponent(token)}` : '/api/events';
 }
 
-/** Exchanges a room code for a token. Returns false when the code is wrong. */
-export async function joinRoom(code: string): Promise<boolean> {
+/** A classroom as the teacher's own endpoints report it. */
+export interface RoomSummary {
+  id: string;
+  name: string;
+  code: string;
+  createdAt: string;
+  pending: number;
+  total: number;
+}
+
+/** The room this device is currently admitted to, as the server named it. */
+export interface JoinedRoom {
+  id: string;
+  name: string;
+}
+
+const ROOM_NAME_KEY = 'qa-board.roomName';
+
+/** Remembers which room the stored token belongs to, for the teacher's header. */
+export function getJoinedRoom(): JoinedRoom | null {
+  try {
+    const raw = window.localStorage.getItem(ROOM_NAME_KEY);
+    return raw ? (JSON.parse(raw) as JoinedRoom) : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberJoinedRoom(room: JoinedRoom | null) {
+  try {
+    if (room) {
+      window.localStorage.setItem(ROOM_NAME_KEY, JSON.stringify(room));
+    } else {
+      window.localStorage.removeItem(ROOM_NAME_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Exchanges a room code for a token. Returns the room, or null when the code is
+ * wrong.
+ *
+ * The teacher switches rooms through this same call: a room is entered by its
+ * code and nothing else, so a teacher moving between classes goes through the
+ * very gate the students do, and the token they end up holding is bound to the
+ * one room they picked.
+ */
+export async function joinRoom(code: string): Promise<JoinedRoom | null> {
   const res = await fetch('/api/room/join', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -56,12 +104,54 @@ export async function joinRoom(code: string): Promise<boolean> {
   });
 
   if (!res.ok) {
-    return false;
+    return null;
   }
 
   const data = await res.json();
   if (typeof data.token === 'string' && data.token) {
     setRoomToken(data.token);
+  } else {
+    // An open main board hands out no token; the board is reachable without one.
+    clearRoomToken();
   }
-  return true;
+
+  const room: JoinedRoom = {
+    id: typeof data.room?.id === 'string' ? data.room.id : 'default',
+    name: typeof data.room?.name === 'string' ? data.room.name : ''
+  };
+  rememberJoinedRoom(room);
+  return room;
+}
+
+function teacherHeaders(teacherToken: string): Record<string, string> {
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${teacherToken}` };
+}
+
+/** Every open room, for the teacher's room picker. */
+export async function fetchRooms(teacherToken: string): Promise<RoomSummary[]> {
+  const res = await fetch('/api/rooms', { headers: teacherHeaders(teacherToken) });
+  if (!res.ok) {
+    throw new Error(`Could not list the rooms (${res.status})`);
+  }
+  return (await res.json()) as RoomSummary[];
+}
+
+/**
+ * Opens a new room. The server generates the code when none is given.
+ *
+ * Throws with the server's own message, so "that code is already in use"
+ * reaches the teacher instead of a generic failure.
+ */
+export async function createRoom(teacherToken: string, name: string, code?: string): Promise<RoomSummary> {
+  const res = await fetch('/api/rooms', {
+    method: 'POST',
+    headers: teacherHeaders(teacherToken),
+    body: JSON.stringify(code ? { name, code } : { name })
+  });
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error ?? `Could not create the room (${res.status})`);
+  }
+  return data as RoomSummary;
 }

@@ -21,8 +21,13 @@ The teacher route requires a password. The student route asks for the student's 
 | :--- | :--- | :--- |
 | ![Student view](docs/images/v1.2-student.png) | ![Teacher view](docs/images/v1.2-teacher.png) | ![Class code screen](docs/images/v1.2-room-code.png) |
 
-The class-code screen only appears when `QA_ROOM_CODE` is set; see
-[Class Code](#class-code).
+The class-code screen appears when the board asks for a code — because
+`QA_ROOM_CODE` is set on the main board, or because the student is joining a
+classroom the teacher opened; see [Classrooms](#classrooms).
+
+The interface speaks English, Portuguese, Spanish, German, Japanese and Chinese
+(Simplified and Traditional), picked from the browser's own language and
+changeable from the globe in the header.
 
 For how these screens changed since the first version, with the older
 screenshots side by side, see
@@ -147,8 +152,28 @@ QA_TRANSLATE_API_KEY=""     # only if your instance requires one
 
 With nothing configured, questions and answers are shown exactly as written.
 When a provider is set, the server translates once per distinct string and
-caches the result for the whole room; if the provider fails or times out, the
-original text is shown rather than an error.
+caches the result for the whole room.
+
+### When a translator stops answering
+
+A single translator is one process on one machine: it restarts, it runs out of
+memory loading a model, it is still downloading. A second address takes over
+when it does:
+
+```bash
+QA_TRANSLATE_FALLBACK_URL="http://libretranslate-backup.local:5000"
+QA_TRANSLATE_FALLBACK_API_KEY=""   # defaults to QA_TRANSLATE_API_KEY
+```
+
+The server notices the failure on the request that hits it, holds that source
+back for a minute, and answers from the next one — once per outage in the log,
+not once per question. It returns to the first source on its own as soon as that
+source answers again. `GET /api/stats` reports each source and whether it is
+currently trusted, so a board quietly running on the standby is visible rather
+than silent.
+
+If every source is unreachable, the original text is shown rather than an
+error: a translator being down never stops the class asking questions.
 
 ### Running the provider alongside the board
 
@@ -159,26 +184,57 @@ starts one next to the board and wires `QA_TRANSLATE_URL` for you:
 docker compose -f compose.yaml -f compose.translate.yaml up -d
 ```
 
-Plain `docker compose up -d` ignores that file, so nobody downloads a language
-model who does not want one. Only the five languages the interface offers are
-loaded (`LT_LOAD_ONLY`); loading every language costs gigabytes and a much
-longer first start.
+It starts two translators, the second standing by for the first. Plain
+`docker compose up -d` ignores the file entirely, so nobody downloads a language
+model who does not want one. Only the languages the interface offers are loaded
+(`LT_LOAD_ONLY`); loading every language costs gigabytes and a much longer first
+start.
+
+Chinese is `zh` and `zt` there — LibreTranslate's own codes for Simplified and
+Traditional. The server maps the interface's `zh-Hans` and `zh-Hant` onto them,
+since a current LibreTranslate answers to both forms while an older one knows
+only the short pair.
+
+Each translator keeps its own copy of the models, about 1.3 GB for the five
+original languages and more with Chinese. Comment the second service and
+`QA_TRANSLATE_FALLBACK_URL` out to run with one.
 
 The first start downloads the models before translation answers. Until it
 finishes, questions appear untranslated and the server logs a warning — the
 board itself works throughout.
 
-## Class Code
+## Classrooms
 
 Leaving the board open is the right default on a classroom network: anyone who
 reached the Wi-Fi is already in the room. On a public URL that stops being true,
 so the board can ask for a code once per device.
 
-Set it in the desktop panel (**Class Code**) or with `QA_ROOM_CODE`. While it is
-set, reading the board, posting a question and the live stream all require a
-code; the code is exchanged for a signed token that expires after
-`QA_ROOM_TTL_HOURS` (12 by default). Rotating the code invalidates every token
-at once.
+The main board's code is set in the desktop panel (**Class Code**) or with
+`QA_ROOM_CODE`. While it is set, reading the board, posting a question and the
+live stream all require a code; the code is exchanged for a signed token that
+expires after `QA_ROOM_TTL_HOURS` (12 by default).
+
+### Several classes at once
+
+A teacher running three classes in a day used to run one board. The teacher's
+own view now has a classroom picker: **New classroom** opens one with a
+generated code, and picking a classroom moves the board to it.
+
+Each classroom is its own board. Its questions, its live stream, its export and
+its **Clear board** reach that classroom and no other — a class cleared for the
+next lesson leaves the other two untouched.
+
+A student enters one classroom with one code and sees that classroom only. The
+token they get is signed over the room **and** its code, so it is not a key to
+any other room, and rotating a classroom's code turns away the devices admitted
+under the old one without touching the rest.
+
+The teacher switches rooms through the same gate, by the room's code rather than
+by an id on a teacher-only path — which is why export and clearing follow the
+room the teacher is actually in, with no room id to get wrong from a stale tab.
+
+The main board cannot be closed, and it is the only room that may be left open.
+A classroom opened from the picker always carries a code.
 
 The code is compared in constant time against a commitment derived from runtime
 state, so neither the comparison nor the decision is a plain string match
@@ -209,6 +265,12 @@ things are deliberate:
   `balanced` does not encode string literals — which is why the room gate
   derives its comparison from runtime state instead of keeping the code as a
   plain constant.
+
+- **The container image is not hardened.** `Dockerfile` builds from source
+  inside the image and runs `build:docker`, which is `build:release` with no
+  `harden` step. Hardening happens on this machine, over `dist/`, and only the
+  two desktop artifacts carry it. A hardened bundle in the image would also
+  defeat the layer cache on every rebuild.
 
 `npm run build` still emits a sourcemap and does not harden anything — that is
 the build you want while developing. To undo a hardening applied over `dist/`:

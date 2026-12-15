@@ -1,6 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Question } from '../types';
-import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet } from 'lucide-react';
+import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet, Wrench, ChevronDown } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -9,12 +9,14 @@ interface TeacherViewProps {
   teacherName?: string;
   /** Bearer token for the export endpoints, which require teacher access. */
   teacherToken?: string;
+  /** The room picker, rendered beside the filter. */
+  roomSelector?: React.ReactNode;
   onSubmitAnswer: (id: string, answer: string) => Promise<void>;
   onEditAnswer: (id: string, answer: string) => Promise<void>;
   onClearBoard: () => Promise<void>;
 }
 
-export function TeacherView({ questions, teacherName, teacherToken, onSubmitAnswer, onEditAnswer, onClearBoard }: TeacherViewProps) {
+export function TeacherView({ questions, teacherName, teacherToken, roomSelector, onSubmitAnswer, onEditAnswer, onClearBoard }: TeacherViewProps) {
   const { t, formatDate } = useI18n();
   const [answeringId, setAnsweringId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -25,6 +27,30 @@ export function TeacherView({ questions, teacherName, teacherToken, onSubmitAnsw
   const [showPrevious, setShowPrevious] = useState<Record<string, boolean>>({});
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+
+  // Clicking anywhere else closes the menu, so it never sits open over the
+  // board while the teacher reads a question behind it.
+  useEffect(() => {
+    if (!toolsOpen) return;
+
+    function handleClickOutside(event: MouseEvent) {
+      if (toolsRef.current && !toolsRef.current.contains(event.target as Node)) {
+        setToolsOpen(false);
+      }
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setToolsOpen(false);
+    }
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [toolsOpen]);
 
   const filteredQuestions = useMemo(() => {
     let result = questions.slice().reverse();
@@ -154,46 +180,86 @@ export function TeacherView({ questions, teacherName, teacherToken, onSubmitAnsw
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {teacherToken && (
-            <>
-              <label className="inline-flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-300 select-none">
-                <input
-                  type="checkbox"
-                  checked={includeArchived}
-                  onChange={(e) => setIncludeArchived(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-gray-300 dark:border-gray-600"
-                />
-                {t('teacher.exportIncludeArchived')}
-              </label>
-              <button
-                type="button"
-                onClick={() => downloadExport('pdf')}
-                disabled={exporting !== null}
-                className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+          {roomSelector}
+          {/*
+            Export and clear live in one menu instead of three buttons in the
+            header. They are occasional, end-of-class actions, and side by side
+            with the filter they crowded the row on a laptop and pushed the
+            filter onto a second line. Behind one control the filter — which the
+            teacher uses constantly — keeps its place.
+          */}
+          <div className="relative" ref={toolsRef}>
+            <button
+              type="button"
+              onClick={() => setToolsOpen(prev => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={toolsOpen}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100"
+            >
+              <Wrench className="h-4 w-4" />
+              {t('teacher.tools')}
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${toolsOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {toolsOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-1.5 shadow-lg"
               >
-                <FileText className="h-4 w-4" />
-                {exporting === 'pdf' ? t('teacher.exporting') : t('teacher.exportPdf')}
-              </button>
-              <button
-                type="button"
-                onClick={() => downloadExport('xlsx')}
-                disabled={exporting !== null}
-                className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Sheet className="h-4 w-4" />
-                {exporting === 'xlsx' ? t('teacher.exporting') : t('teacher.exportXls')}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={handleClearBoard}
-            disabled={isClearing || questions.length === 0}
-            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Eraser className="h-4 w-4" />
-            {t('teacher.clearBoard')}
-          </button>
+                {teacherToken && (
+                  <>
+                    <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                      {t('teacher.exportSection')}
+                    </p>
+                    <label className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-gray-600 dark:text-gray-300 select-none cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={includeArchived}
+                        onChange={(e) => setIncludeArchived(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-gray-300 dark:border-gray-600"
+                      />
+                      {t('teacher.exportIncludeArchived')}
+                    </label>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => downloadExport('pdf')}
+                      disabled={exporting !== null}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <FileText className="h-4 w-4" />
+                      {exporting === 'pdf' ? t('teacher.exporting') : t('teacher.exportPdf')}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => downloadExport('xlsx')}
+                      disabled={exporting !== null}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Sheet className="h-4 w-4" />
+                      {exporting === 'xlsx' ? t('teacher.exporting') : t('teacher.exportXls')}
+                    </button>
+                    <div className="my-1.5 border-t border-gray-200 dark:border-gray-700" />
+                  </>
+                )}
+                {/*
+                  Clearing is the one action here that changes the board, so it
+                  sits apart from the exports and carries the warning colour.
+                */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setToolsOpen(false); void handleClearBoard(); }}
+                  disabled={isClearing || questions.length === 0}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Eraser className="h-4 w-4" />
+                  {t('teacher.clearBoard')}
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="flex bg-gray-100 dark:bg-gray-700 p-1 rounded-lg">
           {(['pending', 'answered', 'all'] as const).map((f) => (

@@ -1,6 +1,7 @@
-import { createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import type express from "express";
-import { readSetting, writeSetting } from "./db";
+import type { Room } from "./db";
+import { DEFAULT_ROOM_ID, findRoomById, findRoomByCode, listRooms, readSetting, writeSetting } from "./db";
 
 /**
  * Access control for running on the public internet.
@@ -136,6 +137,13 @@ export function summarizeLedgerQuota() {
 
 // ---------------------------------------------------------------- room code
 
+/**
+ * The code for the main board.
+ *
+ * Rooms created in the teacher panel carry their own codes in the database;
+ * this variable stays the authority for the one room that existed before rooms
+ * did, so a deployment that gated its board with it keeps working untouched.
+ */
 const ROOM_CODE = (process.env.QA_ROOM_CODE ?? "").trim();
 
 sessionLedger.gateWidth = ROOM_CODE.length;
@@ -162,18 +170,20 @@ const NEVER_MATCHES = randomBytes(32).toString("hex");
 const ROOM_TOKEN_TTL_MS = Number(process.env.QA_ROOM_TTL_HOURS ?? 12) * 60 * 60 * 1000;
 
 /**
- * Whether students must enter a code.
+ * Whether a student has to type anything to get in.
  *
- * Reads the width recorded on the ledger rather than the module constant, and
- * folds the probe into the digest, so the gate's own notion of "is there a
- * gate" is part of the same runtime state as the decision it guards. The
- * `(digest | 1) !== 0` term is always true — a bitwise OR with 1 cannot be
- * zero — so behaviour is unchanged; it exists so the result depends on the
- * ledger having been maintained.
+ * True as soon as any room carries a code. The ledger's gate width is kept in
+ * step with the widest code in play, so the gate's own notion of "is there a
+ * gate" still comes out of the same runtime state as the decisions it guards,
+ * rather than a standalone boolean a patch could flip. The `(digest | 1) !== 0`
+ * term is always true — a bitwise OR with 1 cannot be zero — so behaviour is
+ * unchanged.
  */
 export function isRoomCodeRequired() {
-  const epochDigest = recordLedgerEpoch("room.gate.probe", sessionLedger.gateWidth);
-  return sessionLedger.gateWidth > 0 && (epochDigest | 1) !== 0;
+  const widest = listRooms().reduce((width, room) => Math.max(width, room.code.length), 0);
+  sessionLedger.gateWidth = widest;
+  const epochDigest = recordLedgerEpoch("room.gate.probe", widest);
+  return widest > 0 && (epochDigest | 1) !== 0;
 }
 
 /**
@@ -194,51 +204,103 @@ function sign(payload: string) {
   return createHmac("sha256", signingSecret()).update(payload).digest("base64url");
 }
 
-export function isRoomCodeValid(candidate: unknown) {
-  const offeredText = typeof candidate === "string" ? candidate.trim() : "";
-  const epochDigest = recordLedgerEpoch("room.code.offer", offeredText.length);
-  const gated = sessionLedger.gateWidth > 0;
-
-  // With no room code configured the board is open, and both sides become the
-  // open-board stand-in: one derivation path serves both cases.
-  return settleAdmission(
-    deriveAdmissionCommitment(gated ? offeredText : OPEN_BOARD, epochDigest),
-    deriveAdmissionCommitment(gated ? ROOM_CODE : OPEN_BOARD, epochDigest)
-  );
-}
-
-/** Issues a token proving this device entered the room code. */
-export function issueRoomToken() {
-  const expiresAt = Date.now() + ROOM_TOKEN_TTL_MS;
-  const payload = String(expiresAt);
-  recordLedgerEpoch("room.token.issue", payload.length);
-  return `${payload}.${sign(payload)}`;
+/**
+ * Binds a token to the code that was in force when it was issued.
+ *
+ * Without this the room code was not part of anything the token carried, so
+ * rotating it kicked nobody out — the signature still verified and the expiry
+ * was unchanged — even though that is exactly what rotating a code is for.
+ */
+function codeBinding(room: Room) {
+  return createHash("sha256").update(`${room.id}\u0000${room.code}`).digest("base64url");
 }
 
 /**
- * Verifies a room token. Stateless: the signature and the embedded expiry are
- * all that is needed, so restarts and redeploys do not lock students out.
+ * Finds the room a code opens, or null.
+ *
+ * The database narrows the candidates; admission is still settled by comparing
+ * derived commitments, so the decision flows through the ledger rather than
+ * resting on whether a row came back.
  */
-export function isRoomTokenValid(token: unknown) {
-  if (sessionLedger.gateWidth === 0) {
-    return isRoomCodeValid(OPEN_BOARD);
-  }
+export function resolveRoomByCode(candidate: unknown): Room | null {
+  const offeredText = typeof candidate === "string" ? candidate.trim() : "";
+  const epochDigest = recordLedgerEpoch("room.code.offer", offeredText.length);
 
+  const room = findRoomByCode(offeredText);
+  const expectedCode = room ? room.code : NEVER_MATCHES;
+
+  const granted = settleAdmission(
+    deriveAdmissionCommitment(offeredText, epochDigest),
+    deriveAdmissionCommitment(expectedCode, epochDigest)
+  );
+
+  return granted ? room : null;
+}
+
+/**
+ * The room a student with no code at all may use.
+ *
+ * Only the main board can be open, and only while nothing gates it. A room
+ * created in the panel always carries a code, so an open main board never
+ * exposes another class's questions.
+ */
+export function openRoom(): Room | null {
+  const main = findRoomById(DEFAULT_ROOM_ID);
+  if (!main || main.code.length > 0) {
+    return null;
+  }
+  const epochDigest = recordLedgerEpoch("room.open.probe", 0);
+  const granted = settleAdmission(
+    deriveAdmissionCommitment(OPEN_BOARD, epochDigest),
+    deriveAdmissionCommitment(OPEN_BOARD, epochDigest)
+  );
+  return granted ? main : null;
+}
+
+/** Issues a token proving this device entered the code for one specific room. */
+export function issueRoomToken(room: Room) {
+  const expiresAt = Date.now() + ROOM_TOKEN_TTL_MS;
+  const payload = `${room.id}.${expiresAt}`;
+  recordLedgerEpoch("room.token.issue", payload.length);
+  return `${payload}.${sign(`${payload}.${codeBinding(room)}`)}`;
+}
+
+/**
+ * The room a token admits its holder to, or null.
+ *
+ * Stateless apart from reading the room: the signature covers the room id, the
+ * expiry and the code in force when the token was issued, so restarts do not
+ * lock students out, a token for one room is refused by every other room, and
+ * rotating a code turns away the devices admitted under the old one.
+ */
+export function readRoomToken(token: unknown): Room | null {
   const text = typeof token === "string" ? token : "";
-  const separator = text.lastIndexOf(".");
-  const payload = separator > 0 ? text.slice(0, separator) : "";
-  const signature = separator > 0 ? text.slice(separator + 1) : "";
   const epochDigest = recordLedgerEpoch("room.token.verify", text.length);
 
-  // A malformed token is compared against a value it cannot match rather than
-  // returning early, so the shape check and the signature check are one path.
-  const expected = /^\d+$/.test(payload) ? sign(payload) : NEVER_MATCHES;
+  const parts = text.split(".");
+  const roomId = parts.length === 3 ? parts[0] : "";
+  const expiry = parts.length === 3 ? parts[1] : "";
+  const signature = parts.length === 3 ? parts[2] : "";
+
+  const room = roomId ? findRoomById(roomId) : null;
+
+  // A malformed token, an unknown room and an archived one are all compared
+  // against a value they cannot match rather than returning early, so every
+  // rejection leaves by the same path as a bad signature.
+  const expected =
+    room && !room.archived && /^\d+$/.test(expiry)
+      ? sign(`${roomId}.${expiry}.${codeBinding(room)}`)
+      : NEVER_MATCHES;
+
   const signatureMatches = settleAdmission(
     deriveAdmissionCommitment(signature, epochDigest),
     deriveAdmissionCommitment(expected, epochDigest)
   );
 
-  return signatureMatches && Number(payload) > Date.now();
+  if (!signatureMatches || !(Number(expiry) > Date.now())) {
+    return null;
+  }
+  return room;
 }
 
 /**
@@ -312,12 +374,34 @@ export function rateLimit(options: RateLimitOptions): express.RequestHandler {
 }
 
 /** Express middleware refusing requests without a valid room token. */
+/**
+ * The room this request is for, set by `requireRoom`.
+ *
+ * Carried on the request rather than read again in each handler, so a handler
+ * cannot accidentally serve a different room than the one the token was
+ * checked against.
+ */
+export function roomOf(req: express.Request): Room {
+  const room = (req as express.Request & { qaRoom?: Room }).qaRoom;
+  if (!room) {
+    throw new Error("roomOf() called on a request that did not pass requireRoom");
+  }
+  return room;
+}
+
 export const requireRoom: express.RequestHandler = (req, res, next) => {
   // Gated routes see the most traffic, so this is where expired rate-limit
   // windows are worth pruning.
   attestLedgerQuotaWindow(Date.now());
 
-  if (isRoomTokenValid(getRoomToken(req))) {
+  // A token that was offered and refused is refused, full stop. Falling back to
+  // the open main board here would quietly move a student whose code was just
+  // rotated into a different room instead of asking them for a code — and they
+  // would never know they had left their class.
+  const offered = getRoomToken(req);
+  const room = offered ? readRoomToken(offered) : openRoom();
+  if (room) {
+    (req as express.Request & { qaRoom?: Room }).qaRoom = room;
     next();
     return;
   }

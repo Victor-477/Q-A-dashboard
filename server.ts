@@ -9,16 +9,25 @@ import * as XLSX from "xlsx";
 import PDFDocument from "pdfkit";
 import {
   Question,
+  Room,
   TeacherSession,
   archiveActiveQuestions,
+  archiveRoom,
+  DEFAULT_ROOM_ID,
+  findRoomById,
+  codeIsTaken,
   countStoredQuestions,
   deleteSession,
   findSession,
   initDatabase,
   insertQuestion,
   insertSession,
+  insertRoom,
+  listRooms,
   loadActiveQuestions,
+  loadAllActiveQuestions,
   loadAllQuestions,
+  updateRoom,
   purgeExpiredSessions,
   closeDatabase,
   readSetting,
@@ -27,13 +36,68 @@ import {
 } from "./db";
 import { ensureCertificate, getLanAddresses, isTlsEnabled } from "./tls";
 import { isCloudMode, platformName, warnAboutCloudConfiguration } from "./cloud";
-import { getRoomToken, isRoomCodeRequired, isRoomCodeValid, issueRoomToken, rateLimit, requireRoom, summarizeLedgerQuota } from "./access";
-import { isTranslationEnabled, translateBatch, translationProviderHost } from "./translate";
+import { getRoomToken, isRoomCodeRequired, issueRoomToken, openRoom, rateLimit, readRoomToken, requireRoom, resolveRoomByCode, roomOf, summarizeLedgerQuota } from "./access";
+import { isTranslationEnabled, translateBatch, translationProviderHost, translationProviderStatus } from "./translate";
 
-// In-memory mirror of the active board. SQLite is the source of truth; this
-// array is a read cache so SSE fan-out and stats stay allocation-free.
-let questions: Question[] = [];
-const clients = new Set<express.Response>();
+// In-memory mirror of each active board, keyed by room. SQLite is the source of
+// truth; these are read caches so SSE fan-out and stats stay allocation-free.
+//
+// Keyed rather than a single array because rooms must not see each other: a
+// question posted in one room is only ever written to that room's listeners,
+// and clearing a board touches one key.
+const boards = new Map<string, Question[]>();
+const listeners = new Map<string, Set<express.Response>>();
+
+function boardOf(roomId: string): Question[] {
+  let board = boards.get(roomId);
+  if (!board) {
+    board = [];
+    boards.set(roomId, board);
+  }
+  return board;
+}
+
+function listenersOf(roomId: string): Set<express.Response> {
+  let set = listeners.get(roomId);
+  if (!set) {
+    set = new Set();
+    listeners.set(roomId, set);
+  }
+  return set;
+}
+
+function totalListeners() {
+  let total = 0;
+  for (const set of listeners.values()) {
+    total += set.size;
+  }
+  return total;
+}
+
+/**
+ * Finds an active question in whichever room holds it.
+ *
+ * The teacher answers from an authenticated session rather than a room token,
+ * so the question's room is not known from the request — but the event still
+ * has to reach that room's listeners and nobody else's.
+ */
+function locateQuestion(id: string): { roomId: string; index: number } | null {
+  for (const [roomId, board] of boards) {
+    const index = board.findIndex(question => question.id === id);
+    if (index !== -1) {
+      return { roomId, index };
+    }
+  }
+  return null;
+}
+
+function totalActiveQuestions() {
+  let total = 0;
+  for (const board of boards.values()) {
+    total += board.length;
+  }
+  return total;
+}
 
 /**
  * How long a teacher stays logged in. Sessions outlive a restart (they are in
@@ -140,9 +204,14 @@ async function startServer() {
   // Restore the board before accepting connections, so the first SSE client
   // already receives the questions from before the restart.
   const databaseFile = initDatabase();
-  questions = loadActiveQuestions();
+  for (const question of loadAllActiveQuestions()) {
+    boardOf(question.roomId).push(question);
+  }
   console.log(`[server] Database: ${databaseFile}`);
-  console.log(`[server] Restored ${questions.length} active question(s), ${countStoredQuestions()} stored in total.`);
+  console.log(
+    `[server] Restored ${totalActiveQuestions()} active question(s) across ${listRooms().length} room(s), ` +
+      `${countStoredQuestions()} stored in total.`
+  );
 
   const { passwords, generated } = resolveTeacherPasswords();
   if (generated) {
@@ -173,7 +242,10 @@ async function startServer() {
   }, 60 * 60 * 1000).unref();
 
   if (isTranslationEnabled()) {
-    console.log(`[server] Translation provider: ${translationProviderHost()}`);
+    const sources = translationProviderStatus()
+      .map(source => `${source.host} (${source.role})`)
+      .join(", ");
+    console.log(`[server] Translation sources: ${sources}`);
   } else {
     console.log("[server] Translation: disabled (set QA_TRANSLATE_URL to enable).");
   }
@@ -202,8 +274,8 @@ async function startServer() {
     res.json({
       status: "ok",
       uptime: Math.round(process.uptime()),
-      clients: clients.size,
-      questions: questions.length
+      clients: totalListeners(),
+      questions: totalActiveQuestions()
     });
   });
 
@@ -216,19 +288,173 @@ async function startServer() {
     "/api/room/join",
     rateLimit({ name: "room-join", max: 10, windowMs: 60_000 }),
     (req, res) => {
-      if (!isRoomCodeRequired()) {
-        res.json({ token: null, requiresRoomCode: false });
+      // An open main board still admits a student who typed nothing, exactly as
+      // before rooms existed.
+      const open = openRoom();
+      if (open && !req.body?.code) {
+        res.json({ token: null, requiresRoomCode: false, room: { id: open.id, name: open.name } });
         return;
       }
 
-      if (!isRoomCodeValid(req.body?.code)) {
+      const room = resolveRoomByCode(req.body?.code);
+      if (!room) {
         res.status(403).json({ error: "Invalid room code" });
         return;
       }
 
-      res.json({ token: issueRoomToken(), requiresRoomCode: true });
+      res.json({
+        token: issueRoomToken(room),
+        requiresRoomCode: true,
+        room: { id: room.id, name: room.name }
+      });
     }
   );
+
+  // ------------------------------------------------------------------ rooms
+
+  /**
+   * A code a teacher can read out loud and a student can type without asking
+   * twice. No O/0, I/1 or similar: those are read back wrong across a room.
+   */
+  const generateRoomCode = () => {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let code = "";
+    for (const byte of randomBytes(4)) {
+      code += alphabet[byte % alphabet.length];
+    }
+    return `AULA-${code}`;
+  };
+
+  const roomSummary = (room: Room) => ({
+    id: room.id,
+    name: room.name,
+    code: room.code,
+    createdAt: room.createdAt,
+    pending: boardOf(room.id).filter(question => !question.answer).length,
+    total: boardOf(room.id).length
+  });
+
+  app.get("/api/rooms", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+    res.json(listRooms().map(roomSummary));
+  });
+
+  app.post("/api/rooms", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    if (!name || name.length > 60) {
+      res.status(400).json({ error: "A room needs a name of up to 60 characters" });
+      return;
+    }
+
+    // A room created here always carries a code. An open room would be one
+    // anybody on the network walks into, which is the opposite of what having
+    // separate rooms is for.
+    const asked = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    const code = asked || generateRoomCode();
+    if (code.length > 40) {
+      res.status(400).json({ error: "A room code may be up to 40 characters" });
+      return;
+    }
+    if (codeIsTaken(code)) {
+      res.status(409).json({ error: "That code is already in use by another room" });
+      return;
+    }
+
+    const room: Room = {
+      id: randomUUID(),
+      name,
+      code,
+      createdAt: new Date().toISOString(),
+      archived: false
+    };
+
+    try {
+      insertRoom(room);
+    } catch (error) {
+      console.error("Failed to create room:", error);
+      res.status(500).json({ error: "Failed to create the room" });
+      return;
+    }
+
+    res.status(201).json(roomSummary(room));
+  });
+
+  app.patch("/api/rooms/:id", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const existing = findRoomById(req.params.id);
+    if (!existing || existing.archived) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : undefined;
+    const code = typeof req.body?.code === "string" ? req.body.code.trim() : undefined;
+
+    if (code !== undefined && codeIsTaken(code, existing.id)) {
+      res.status(409).json({ error: "That code is already in use by another room" });
+      return;
+    }
+    // Only the main board may be open, and only through QA_ROOM_CODE.
+    if (code !== undefined && !code && existing.id !== DEFAULT_ROOM_ID) {
+      res.status(400).json({ error: "A room created here must keep a code" });
+      return;
+    }
+
+    const updated = updateRoom(existing.id, { name, code });
+    if (!updated) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    // Rotating the code turns away the devices admitted under the old one: the
+    // token is signed over the code that was in force when it was issued, so
+    // their next request is refused and they are sent back to the code screen.
+    if (code !== undefined && code !== existing.code) {
+      notifyRoom(updated.id, "room_code_rotated", { id: updated.id });
+    }
+
+    res.json(roomSummary(updated));
+  });
+
+  app.delete("/api/rooms/:id", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    if (req.params.id === DEFAULT_ROOM_ID) {
+      res.status(400).json({ error: "The main board cannot be closed" });
+      return;
+    }
+
+    const room = findRoomById(req.params.id);
+    if (!room || room.archived) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    // Questions are archived, not deleted: they stay reachable through the
+    // "include previous sessions" export, same as clearing a board.
+    const archivedQuestions = archiveActiveQuestions(room.id);
+    archiveRoom(room.id);
+    notifyRoom(room.id, "room_closed", { id: room.id });
+    boards.delete(room.id);
+    listeners.delete(room.id);
+
+    res.json({ id: room.id, archivedQuestions });
+  });
 
   // Subscribe to real-time events via SSE
   app.get("/api/events", requireRoom, (req, res) => {
@@ -241,35 +467,46 @@ async function startServer() {
     req.socket.setNoDelay(true);
     req.socket.setKeepAlive(true, 30000);
 
-    clients.add(res);
+    // The stream belongs to the room the token admitted this device to, so a
+    // question posted in another room never reaches it.
+    const room = roomOf(req);
+    const set = listenersOf(room.id);
+    set.add(res);
 
     // Send initial active questions immediately
-    res.write(`event: init\ndata: ${JSON.stringify(questions)}\n\n`);
+    res.write(`event: init\ndata: ${JSON.stringify(boardOf(room.id))}\n\n`);
 
     req.on("close", () => {
-      clients.delete(res);
+      set.delete(res);
     });
   });
 
   // Heartbeat: send a comment every 30s to keep SSE connections alive
   setInterval(() => {
     const beat = `:heartbeat ${Date.now()}\n\n`;
-    for (const client of clients) {
-      try {
-        client.write(beat);
-      } catch {
-        clients.delete(client);
+    for (const set of listeners.values()) {
+      for (const client of set) {
+        try {
+          client.write(beat);
+        } catch {
+          set.delete(client);
+        }
       }
     }
   }, 30_000);
 
-  const notifyClients = (event: string, data: any) => {
+  /** Pushes an event to one room's listeners, and only that room's. */
+  const notifyRoom = (roomId: string, event: string, data: any) => {
+    const set = listeners.get(roomId);
+    if (!set) {
+      return;
+    }
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const client of clients) {
+    for (const client of set) {
       try {
         client.write(payload);
       } catch {
-        clients.delete(client);
+        set.delete(client);
       }
     }
   };
@@ -316,14 +553,22 @@ async function startServer() {
     // instead of guessing from whether the process is alive.
     const stored = countStoredQuestions();
 
+    // Across every room: this is the panel's view of the whole server, and a
+    // teacher running three classes wants one set of numbers, not three.
+    const active = [...boards.values()].flat();
+
     res.json({
-      connectedClients: clients.size,
-      totalQuestions: questions.length,
-      answeredQuestions: questions.filter(q => q.answer).length,
-      pendingQuestions: questions.filter(q => !q.answer).length,
+      connectedClients: totalListeners(),
+      rooms: listRooms().length,
+      totalQuestions: active.length,
+      answeredQuestions: active.filter(q => q.answer).length,
+      pendingQuestions: active.filter(q => !q.answer).length,
       storedQuestions: stored,
       runtime: readRuntimeMetrics(),
-      access: summarizeLedgerQuota()
+      access: summarizeLedgerQuota(),
+      // Which source is answering right now: a board translating from the
+      // fallback is working, but the teacher should know the first one is down.
+      translation: translationProviderStatus()
     });
   });
 
@@ -374,7 +619,7 @@ async function startServer() {
   });
 
   app.get("/api/questions", requireRoom, (req, res) => {
-    res.json(questions);
+    res.json(boardOf(roomOf(req).id));
   });
 
   app.post(
@@ -403,10 +648,15 @@ async function startServer() {
       return;
     }
 
+    // The room comes from the token, never from the request body: a student
+    // cannot post into a room they do not hold the code for.
+    const room = roomOf(req);
+
     const newQuestion: Question = {
       // randomUUID instead of a 7-char random string: ids now have to stay
       // unique across every session kept in the database, not just one run.
       id: randomUUID(),
+      roomId: room.id,
       topicNumber: topic,
       studentName,
       text: text.trim(),
@@ -421,8 +671,8 @@ async function startServer() {
       return;
     }
 
-    questions.push(newQuestion);
-    notifyClients("new_question", newQuestion);
+    boardOf(room.id).push(newQuestion);
+    notifyRoom(room.id, "new_question", newQuestion);
 
     res.status(201).json(newQuestion);
   });
@@ -438,8 +688,8 @@ async function startServer() {
     const { id } = req.params;
     const { answer } = req.body;
 
-    const queryIdx = questions.findIndex(q => q.id === id);
-    if (queryIdx === -1) {
+    const found = locateQuestion(id);
+    if (!found) {
       res.status(404).json({ error: "Question not found" });
       return;
     }
@@ -449,8 +699,9 @@ async function startServer() {
       return;
     }
 
+    const board = boardOf(found.roomId);
     const updated: Question = {
-      ...questions[queryIdx],
+      ...board[found.index],
       answer: answer.trim(),
       answeredBy: teacherSession.name || undefined,
       answeredAt: new Date().toISOString()
@@ -464,8 +715,8 @@ async function startServer() {
       return;
     }
 
-    questions[queryIdx] = updated;
-    notifyClients("question_answered", updated);
+    board[found.index] = updated;
+    notifyRoom(found.roomId, "question_answered", updated);
 
     res.json(updated);
   });
@@ -481,8 +732,8 @@ async function startServer() {
     const { id } = req.params;
     const { answer } = req.body;
 
-    const queryIdx = questions.findIndex(q => q.id === id);
-    if (queryIdx === -1) {
+    const found = locateQuestion(id);
+    if (!found) {
       res.status(404).json({ error: "Question not found" });
       return;
     }
@@ -492,10 +743,11 @@ async function startServer() {
       return;
     }
 
-    const oldAnswer = questions[queryIdx].answer;
+    const board = boardOf(found.roomId);
+    const oldAnswer = board[found.index].answer;
 
     const updated: Question = {
-      ...questions[queryIdx],
+      ...board[found.index],
       answer: answer.trim(),
       previousAnswer: oldAnswer,
       answeredBy: teacherSession.name || undefined,
@@ -510,8 +762,8 @@ async function startServer() {
       return;
     }
 
-    questions[queryIdx] = updated;
-    notifyClients("question_answer_edited", updated);
+    board[found.index] = updated;
+    notifyRoom(found.roomId, "question_answer_edited", updated);
 
     res.json(updated);
   });
@@ -525,25 +777,63 @@ async function startServer() {
       return;
     }
 
+    // One room at a time. Clearing every board at once from a single button is
+    // exactly the mistake a teacher running three classes must not be able to
+    // make by accident, so the room is named explicitly.
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
     let archived: number;
     try {
-      archived = archiveActiveQuestions();
+      archived = archiveActiveQuestions(room.id);
     } catch (error) {
       console.error("Failed to archive questions:", error);
       res.status(500).json({ error: "Failed to clear the board" });
       return;
     }
 
-    questions = [];
-    notifyClients("board_cleared", { archived });
+    boards.set(room.id, []);
+    notifyRoom(room.id, "board_cleared", { archived });
 
-    res.json({ archived });
+    res.json({ archived, room: { id: room.id, name: room.name } });
   });
 
-  // `?all=1` widens an export from the current board to every stored session.
+  /**
+   * The room a teacher-authenticated request acts on, or null if it names one
+   * that does not exist.
+   *
+   * The room token comes first. A teacher working a class holds that room's
+   * token, so clearing the board or exporting it can only reach the class on
+   * screen — there is no id to get wrong and no way to wipe another teacher's
+   * room from a stale tab. `?room=` stays for scripts and for a panel that
+   * predates rooms, and the main board is the default, so every link that
+   * worked before still hits the board it always did.
+   */
+  const teacherRoom = (req: express.Request) => {
+    const held = readRoomToken(getRoomToken(req));
+    if (held) {
+      return held;
+    }
+    const asked = typeof req.query.room === "string" ? req.query.room.trim() : "";
+    return findRoomById(asked || DEFAULT_ROOM_ID);
+  };
+
+  // `?all=1` widens an export from the current board to every stored session,
+  // and `?room=` picks the room. An export never spans rooms: a class's
+  // questions belong to that class.
   const resolveExportScope = (req: express.Request) => {
+    const room = teacherRoom(req);
+    if (!room) {
+      return null;
+    }
     const includeArchived = req.query.all === "1" || req.query.all === "true";
-    return includeArchived ? loadAllQuestions() : questions;
+    return {
+      room,
+      questions: includeArchived ? loadAllQuestions(room.id) : boardOf(room.id)
+    };
   };
 
   app.get("/api/questions/export", (req, res) => {
@@ -553,7 +843,12 @@ async function startServer() {
     }
 
     try {
-      const exported = resolveExportScope(req);
+      const scope = resolveExportScope(req);
+      if (!scope) {
+        res.status(404).json({ error: "Unknown room" });
+        return;
+      }
+      const exported = scope.questions;
       const data = exported.map((q, idx) => ({
         "#": idx + 1,
         "Tópico": q.topicNumber,
@@ -587,7 +882,12 @@ async function startServer() {
     }
 
     try {
-      const exported = resolveExportScope(req);
+      const scope = resolveExportScope(req);
+      if (!scope) {
+        res.status(404).json({ error: "Unknown room" });
+        return;
+      }
+      const exported = scope.questions;
       const doc = new PDFDocument({ margin: 50, size: "A4", bufferPages: true });
 
       // Pipe to response
@@ -793,14 +1093,16 @@ function installShutdownHandlers(server: http.Server | https.Server) {
     shuttingDown = true;
     console.log(`[server] ${signal} received, shutting down.`);
 
-    for (const client of clients) {
-      try {
-        client.end();
-      } catch {
-        // Already gone.
+    for (const set of listeners.values()) {
+      for (const client of set) {
+        try {
+          client.end();
+        } catch {
+          // Already gone.
+        }
       }
     }
-    clients.clear();
+    listeners.clear();
 
     server.close(() => {
       try {

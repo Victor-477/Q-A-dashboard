@@ -9,8 +9,21 @@ function getInitialLocale(): Locale {
     if (stored && stored in translations) return stored;
   } catch { /* ignore */ }
 
-  // Try to detect from browser language
-  const browserLang = navigator.language.split('-')[0] as Locale;
+  // Detect from the browser's own language.
+  const browserTag = navigator.language;
+  if (browserTag in translations) return browserTag as Locale;
+
+  // Chinese does not survive being cut at the hyphen: the board speaks
+  // zh-Hans and zh-Hant, while a browser reports zh-CN, zh-TW, zh-HK or a
+  // tag that already names the script. Cutting first left every Chinese
+  // reader on English.
+  if (browserTag.toLowerCase().startsWith('zh')) {
+    const tag = browserTag.toLowerCase();
+    const traditional = tag.includes('hant') || tag.includes('tw') || tag.includes('hk') || tag.includes('mo');
+    return traditional ? 'zh-Hant' : 'zh-Hans';
+  }
+
+  const browserLang = browserTag.split('-')[0] as Locale;
   if (browserLang in translations) return browserLang;
 
   return 'en';

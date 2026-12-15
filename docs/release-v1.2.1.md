@@ -101,5 +101,8 @@ The two desktop builds bundle their own runtime; Node does not need to be
 installed. The database is created on first run and earlier databases are
 migrated in place.
 
+Only the two desktop builds carry the hardened server bundle. The container
+image builds from source inside itself and is not hardened.
+
 Neither desktop build is code-signed, so Windows SmartScreen and macOS
 Gatekeeper will warn on first launch.
