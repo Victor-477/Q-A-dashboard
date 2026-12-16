@@ -14,13 +14,58 @@
  * - **Client IP.** Every request arrives from the proxy. Without `trust proxy`
  *   the rate limiter would see one address for the whole internet and lock
  *   everyone out together.
+ *
+ * Every one of those is wrong in the quiet direction: the app starts, answers
+ * locally, and is unreachable or mis-rate-limited from outside. That is why
+ * each platform is recognised by a marker it sets itself rather than by a
+ * setting somebody has to remember — `QA_CLOUD` stays as the override for a
+ * host that is not on this list.
  */
+
+interface Platform {
+  /** Environment variable the platform defines on its own. */
+  readonly marker: string;
+  /** Shown in the startup banner. */
+  readonly name: string;
+  /**
+   * Where data survives a redeploy on this platform, when there is one single
+   * answer. Left out where it depends on a volume the operator mounts, because
+   * naming a path that is not actually mounted is worse than saying nothing.
+   */
+  readonly persistentPath?: string;
+}
+
+/**
+ * Markers are checked in order, so the more specific platform wins: Azure
+ * Container Apps and Cloud Run both run on Kubernetes underneath, and the
+ * generic `KUBERNETES_SERVICE_HOST` would otherwise swallow them and report a
+ * less useful name.
+ */
+const PLATFORMS: readonly Platform[] = [
+  // Azure App Service. `/home` is the one path mounted on durable storage;
+  // everything else, `/home/site/wwwroot` included, belongs to the deployment.
+  { marker: "WEBSITE_SITE_NAME", name: "Azure App Service", persistentPath: "/home/data" },
+  { marker: "CONTAINER_APP_NAME", name: "Azure Container Apps" },
+  // Cloud Run and anything else built on Knative.
+  { marker: "K_SERVICE", name: "Google Cloud Run" },
+  { marker: "FLY_APP_NAME", name: "Fly.io", persistentPath: "/data" },
+  { marker: "RENDER", name: "Render" },
+  { marker: "RAILWAY_ENVIRONMENT", name: "Railway" },
+  // Heroku dynos have no durable disk at all; the warning below says so.
+  { marker: "DYNO", name: "Heroku" },
+  { marker: "KUBERNETES_SERVICE_HOST", name: "Kubernetes" }
+];
+
+/** The platform whose marker is present, or null on a teacher's own machine. */
+function detectPlatform(): Platform | null {
+  return PLATFORMS.find(platform => Boolean(process.env[platform.marker]?.trim())) ?? null;
+}
 
 /**
  * True when the process is running on a hosting platform rather than a
- * teacher's machine. `QA_CLOUD` is the explicit switch; the rest are markers
- * the common platforms set themselves, so a plain `fly deploy` needs no extra
- * configuration.
+ * teacher's machine. `QA_CLOUD` is the explicit switch, for a host that sets no
+ * marker of its own; the rest are detected, so a plain deploy to any platform
+ * above needs no extra configuration.
  */
 export function isCloudMode() {
   const explicit = (process.env.QA_CLOUD ?? "").trim().toLowerCase();
@@ -31,21 +76,25 @@ export function isCloudMode() {
     return false;
   }
 
-  return Boolean(
-    process.env.FLY_APP_NAME ||
-      process.env.RENDER ||
-      process.env.RAILWAY_ENVIRONMENT ||
-      process.env.KUBERNETES_SERVICE_HOST
-  );
+  return detectPlatform() !== null;
 }
 
 /** Human-readable name of the detected platform, for the startup banner. */
 export function platformName() {
-  if (process.env.FLY_APP_NAME) return `Fly.io (${process.env.FLY_APP_NAME})`;
-  if (process.env.RENDER) return "Render";
-  if (process.env.RAILWAY_ENVIRONMENT) return "Railway";
-  if (process.env.KUBERNETES_SERVICE_HOST) return "Kubernetes";
-  return "generic";
+  const platform = detectPlatform();
+  if (!platform) {
+    return "generic";
+  }
+
+  // The app's own name on the platform, where the marker happens to carry it.
+  const instance = process.env[platform.marker]?.trim();
+  const named = platform.marker === "WEBSITE_SITE_NAME" ||
+    platform.marker === "CONTAINER_APP_NAME" ||
+    platform.marker === "K_SERVICE" ||
+    platform.marker === "FLY_APP_NAME" ||
+    platform.marker === "RAILWAY_ENVIRONMENT";
+
+  return named && instance ? `${platform.name} (${instance})` : platform.name;
 }
 
 /**
@@ -57,6 +106,7 @@ export function platformName() {
  */
 export function warnAboutCloudConfiguration(dataDirectory: string) {
   const warnings: string[] = [];
+  const platform = detectPlatform();
 
   if (!process.env.TEACHER_PASSWORDS?.trim()) {
     warnings.push(
@@ -67,10 +117,15 @@ export function warnAboutCloudConfiguration(dataDirectory: string) {
   }
 
   if (!process.env.QA_DATA_DIR?.trim()) {
+    // Naming the platform's own path turns a warning nobody can act on into one
+    // line somebody can paste into the settings.
+    const remedy = platform?.persistentPath
+      ? `On ${platform.name} set it to ${platform.persistentPath}, which is the path that survives a redeploy.`
+      : "Point it at a volume you have mounted; a container's own filesystem does not survive a redeploy.";
+
     warnings.push(
-      `QA_DATA_DIR is not set, so the database lives at ${dataDirectory}. On a ` +
-        "platform with an ephemeral filesystem every question is lost on redeploy. " +
-        "Point it at a mounted volume."
+      `QA_DATA_DIR is not set, so the database lives at ${dataDirectory}. ` +
+        `On a platform with an ephemeral filesystem every question is lost on redeploy. ${remedy}`
     );
   }
 

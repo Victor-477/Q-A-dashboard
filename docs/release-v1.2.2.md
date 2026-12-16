@@ -1,8 +1,14 @@
 # v1.2.2 — Several classrooms, a standby translator, Mandarin
 
-This release is **local only**. Nothing here has been deployed, and the Azure
-site still runs v1.2.1. The point is to have it running on a machine you control
-long enough to be sure of it before it goes anywhere.
+This release was built and tested locally first, on a machine under your own
+control, before going anywhere — and it is now live on the Azure site as well.
+
+Automatic translation stays **off** on the deployed site, deliberately. The
+server only translates when `QA_TRANSLATE_URL` points at a provider, and no
+provider is configured there: the free public LibreTranslate API no longer
+exists, and the hosted one is a paid service. Translation runs locally through
+`compose.translate.yaml`, where the standby source below has something to stand
+by. Questions on the deployed site are shown exactly as written.
 
 ## A teacher can run several classes at once
 

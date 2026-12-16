@@ -1,0 +1,43 @@
+# Render blueprint.
+#
+# Render builds the Dockerfile in this repository, so the image is the same one
+# that runs locally and on every other container platform — there is no
+# Render-specific build path to drift out of step.
+#
+# Deploy: push this file, then New → Blueprint in the Render dashboard and point
+# it at the repository. Render asks for the two secrets marked `sync: false`
+# rather than reading them from here, which is why they are not in this file.
+services:
+  - type: web
+    name: qa-board
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+
+    # The free plan sleeps after inactivity and loses its disk, which for this
+    # app means losing the class's questions. `starter` is the cheapest plan
+    # that keeps a disk attached.
+    plan: starter
+    healthCheckPath: /healthz
+
+    # SQLite needs a real filesystem. Without this disk the database lives in
+    # the container and every deploy silently erases the board.
+    disk:
+      name: qa-board-data
+      mountPath: /data
+      sizeGB: 1
+
+    envVars:
+      # Cloud mode is detected from Render's own RENDER marker, so it is not set
+      # here. It is listed in .env.example if you ever need to force it.
+      - key: QA_DATA_DIR
+        value: /data
+      - key: NODE_ENV
+        value: production
+
+      # Asked for on first deploy and stored by Render, never committed here.
+      - key: TEACHER_PASSWORDS
+        sync: false
+      # Leave empty only if the board is meant to be open to anyone with the
+      # URL. On the public internet it is not a classroom network.
+      - key: QA_ROOM_CODE
+        sync: false

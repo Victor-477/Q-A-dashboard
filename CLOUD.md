@@ -249,7 +249,7 @@ Em **Settings → Environment variables**, antes de qualquer deploy:
 | Nome | Valor | Por quê |
 | :--- | :--- | :--- |
 | `NODE_ENV` | `production` | **Obrigatório.** Sem isso o app não sobe (ver armadilhas) |
-| `QA_CLOUD` | `true` | Liga `trust proxy` e a porta fixa que o Azure exige |
+| `QA_CLOUD` | — | **Não é mais preciso.** O servidor reconhece a Azure sozinho pelo `WEBSITE_SITE_NAME`; defina só para forçar o contrário |
 | `QA_DATA_DIR` | `/home/data` | Único caminho que persiste entre reinícios |
 | `QA_ROOM_CODE` | o código da sua aula | Sem isso o quadro fica aberto na internet |
 | `TEACHER_PASSWORDS` | a senha do professor | Senhas separadas por vírgula |
@@ -391,3 +391,74 @@ casos de forma diferente, e a distinção importa:
 Essa separação é necessária porque o `EventSource` do navegador **não** tenta de
 novo quando a resposta é 403 — ele fecha de vez. Antes disso o quadro ficava
 prometendo reconectar enquanto nada reconectava, e só um F5 resolvia.
+
+---
+
+# Outras nuvens
+
+A Azure e o Fly.io têm passo a passo acima porque foram os dois usados de
+verdade. O resto desta seção é o que vale para qualquer outra plataforma.
+
+## O servidor reconhece a plataforma sozinho
+
+Não é preciso configurar `QA_CLOUD` em nenhuma destas. O servidor procura um
+marcador que a própria plataforma define e, ao achar, liga o modo nuvem:
+
+| Plataforma | Marcador | Caminho que persiste |
+| :--- | :--- | :--- |
+| Azure App Service | `WEBSITE_SITE_NAME` | `/home/data` |
+| Azure Container Apps | `CONTAINER_APP_NAME` | o volume que você montar |
+| Google Cloud Run | `K_SERVICE` | o volume que você montar |
+| Fly.io | `FLY_APP_NAME` | `/data` |
+| Render | `RENDER` | o disco que você anexar |
+| Railway | `RAILWAY_ENVIRONMENT` | o volume que você montar |
+| Heroku | `DYNO` | **nenhum** |
+| Kubernetes | `KUBERNETES_SERVICE_HOST` | o `PersistentVolumeClaim` |
+
+Os mais específicos vêm primeiro de propósito: Container Apps e Cloud Run rodam
+sobre Kubernetes, e o marcador genérico engoliria os dois.
+
+Numa plataforma fora da lista, defina `QA_CLOUD=true` à mão. Sem isso o app sobe
+em modo sala de aula e erra de um jeito silencioso: tenta servir o próprio
+certificado autoassinado por trás do proxy, escorrega para outra porta se a
+atribuída estiver ocupada — e aí o roteador não acha mais ninguém — e trata a
+internet inteira como um IP só no limitador de taxa.
+
+## O caminho genérico é o contêiner
+
+O `Dockerfile` da raiz não tem nada de específico de plataforma. Em qualquer
+serviço que rode um contêiner:
+
+```bash
+docker build -t qa-board .
+```
+
+O que a plataforma precisa saber:
+
+- **Porta**: o app escuta em `PORT` (8080 na imagem). Praticamente toda
+  plataforma injeta `PORT`; deixe o app obedecer em vez de fixar outro valor.
+- **Health check**: `GET /healthz`. Ele não toca no banco de propósito — um
+  disco lento viraria loop de reinício.
+- **Volume**: monte um disco e aponte `QA_DATA_DIR` para ele. Sem isso o SQLite
+  grava dentro do contêiner e **cada deploy apaga as perguntas da turma**, junto
+  com a senha do professor gerada na primeira execução. O servidor avisa disso
+  no arranque, nomeando o caminho certo quando a plataforma tem um só.
+- **Desligamento**: o app trata `SIGTERM` — fecha as respostas SSE, que nunca
+  terminam sozinhas, e fecha o banco antes do kill.
+- **Segredos**: `TEACHER_PASSWORDS` e `QA_ROOM_CODE` como segredo da plataforma,
+  nunca no repositório.
+
+`render.yaml` na raiz é um exemplo completo disso para a Render: imagem do mesmo
+`Dockerfile`, disco de 1 GB em `/data`, `healthCheckPath`, e os dois segredos
+marcados com `sync: false` para a plataforma perguntar em vez de lê-los do
+arquivo.
+
+## O limite que vale em toda nuvem
+
+**Uma instância só.** A lista de clientes SSE vive na memória do processo. Com
+duas instâncias, metade da turma não veria as perguntas da outra metade. Antes
+de ligar autoscaling em qualquer plataforma, fixe o número de instâncias em 1.
+Escalar de verdade exigiria pub/sub (Redis), que não está implementado.
+
+Isso vale também para as salas múltiplas da v1.2.2: cada sala tem sua própria
+lista de ouvintes, mas todas vivem no mesmo processo.
