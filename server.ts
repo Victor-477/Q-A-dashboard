@@ -36,6 +36,7 @@ import {
 } from "./db";
 import { ensureCertificate, getLanAddresses, isTlsEnabled } from "./tls";
 import { isCloudMode, platformName, warnAboutCloudConfiguration } from "./cloud";
+import { studentAddresses, renderQrSvg } from "./qr";
 import { getRoomToken, isRoomCodeRequired, issueRoomToken, openRoom, rateLimit, readRoomToken, requireRoom, resolveRoomByCode, roomOf, summarizeLedgerQuota } from "./access";
 import { isTranslationEnabled, translateBatch, translationProviderHost, translationProviderStatus } from "./translate";
 
@@ -200,6 +201,13 @@ async function startServer() {
   const app = express();
   const preferredPort = getPreferredPort(process.env.PORT);
   const HOST = process.env.HOST ?? "0.0.0.0";
+
+  // What the listener actually bound to. The QR routes read these rather than
+  // the port that was asked for: routes are registered before listen() runs,
+  // and on a LAN the fallback may land on a different port -- a QR built from
+  // the wrong port is a QR that never loads.
+  let boundPort = preferredPort;
+  let boundSecure = false;
 
   // Restore the board before accepting connections, so the first SSE client
   // already receives the questions from before the restart.
@@ -425,6 +433,12 @@ async function startServer() {
       notifyRoom(updated.id, "room_code_rotated", { id: updated.id });
     }
 
+    // A renamed room tells its devices at once, so the title a student is
+    // looking at is never the one it used to have.
+    if (name !== undefined && name !== existing.name) {
+      notifyRoom(updated.id, "room_info", { id: updated.id, name: updated.name });
+    }
+
     res.json(roomSummary(updated));
   });
 
@@ -456,6 +470,58 @@ async function startServer() {
     res.json({ id: room.id, archivedQuestions });
   });
 
+  /**
+   * The link and QR a teacher shows the class.
+   *
+   * The image comes back inside this JSON rather than from an <img src> of its
+   * own, because an <img> cannot carry an Authorization header: a separate image
+   * route would need its own way in, and the room code is in the URL being
+   * encoded. One authenticated request keeps it to the credential that already
+   * exists.
+   *
+   * The panel is allowed in with its export token for the same reason it is
+   * allowed to export: it is the process that started this server.
+   */
+  app.get("/api/room/qr", async (req, res) => {
+    if (!getTeacherSession(req) && !isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const addresses = studentAddresses({
+      cloud,
+      forwardedProto: req.get("x-forwarded-proto") ?? undefined,
+      host: req.get("host") ?? undefined,
+      port: boundPort,
+      secure: boundSecure,
+      code: room.code
+    });
+
+    const asked = Number(req.query.i);
+    const selected =
+      Number.isInteger(asked) && asked >= 0 && asked < addresses.length ? asked : 0;
+
+    try {
+      const svg = await renderQrSvg(addresses[selected].url);
+      res.json({
+        room: { id: room.id, name: room.name },
+        code: room.code,
+        addresses,
+        selected,
+        svg
+      });
+    } catch (error) {
+      console.error("Failed to render the room QR code:", error);
+      res.status(500).json({ error: "Failed to render the QR code" });
+    }
+  });
+
   // Subscribe to real-time events via SSE
   app.get("/api/events", requireRoom, (req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
@@ -475,6 +541,16 @@ async function startServer() {
 
     // Send initial active questions immediately
     res.write(`event: init\ndata: ${JSON.stringify(boardOf(room.id))}\n\n`);
+
+    // Which class this is, named by the server rather than by whatever the
+    // device remembered when it joined. A student who can see the title knows
+    // they are in the right class, and a room the teacher renames mid-lesson
+    // corrects itself on every device without a reload. The code is left out
+    // deliberately: the device already typed it, and echoing it back over a
+    // stream would put it somewhere it does not need to be.
+    res.write(
+      `event: room_info\ndata: ${JSON.stringify({ id: room.id, name: room.name })}\n\n`
+    );
 
     req.on("close", () => {
       set.delete(res);
@@ -1061,6 +1137,9 @@ async function startServer() {
   const { port, server } = cloud
     ? await listenExactly(app, preferredPort, HOST, tls)
     : await listenWithFallback(app, preferredPort, HOST, tls);
+
+  boundPort = port;
+  boundSecure = Boolean(tls);
 
   installShutdownHandlers(server);
 

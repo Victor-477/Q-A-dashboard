@@ -53,7 +53,7 @@ export default function App() {
   const [teacherPassword, setTeacherPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const { questions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
+  const { questions, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
   const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
   // Which room the stored token belongs to, so the teacher's header can name it
   // after a reload without asking the server again.
@@ -130,6 +130,62 @@ export default function App() {
       setIsJoiningRoom(false);
     }
   };
+
+  /**
+   * Joins the room named in the address bar, once.
+   *
+   * This is what makes the teacher's QR code worth scanning: it carries
+   * ?code=, so a phone lands in the right class instead of on a code prompt
+   * the student then has to be told how to fill in.
+   *
+   * The code is stripped from the address afterwards. It is the same secret
+   * the teacher just projected, so this is not hiding it from the student --
+   * it keeps it out of the browser history, out of a shared screenshot, and
+   * out of the referrer of anything the page loads later.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code')?.trim();
+    if (!code) return;
+
+    let cancelled = false;
+
+    const clearFromAddress = () => {
+      params.delete('code');
+      const query = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + (query ? `?${query}` : '') + window.location.hash
+      );
+    };
+
+    void (async () => {
+      try {
+        const room = await joinRoom(code);
+        if (cancelled) return;
+        if (room) {
+          setRoomTokenState(getRoomToken());
+          setJoinedRoom(room);
+          notifyRoomJoined();
+        } else {
+          // A stale QR from a rotated code: fall through to the normal prompt
+          // rather than leaving the student staring at nothing.
+          setRoomError(t('room.errorInvalid'));
+        }
+      } catch {
+        if (!cancelled) setRoomError(t('room.errorNetwork'));
+      } finally {
+        if (!cancelled) clearFromAddress();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // Runs once: the address bar is read at load, and cleared right after.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleStudentIdentification = (e: FormEvent) => {
     e.preventDefault();
@@ -391,6 +447,7 @@ export default function App() {
               {!needsRoomCode && role === 'student' && isStudentIdentified && (
                 <StudentView
                   questions={questions}
+                  roomName={room?.name || joinedRoom?.name}
                   studentName={studentName}
                   onSubmitQuestion={submitQuestion}
                   onChangeStudentName={() => {

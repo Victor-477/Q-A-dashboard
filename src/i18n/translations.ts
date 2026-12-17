@@ -57,6 +57,7 @@ type TranslationKeys = {
   'teacherLogin.errorInvalid': string;
   'teacherLogin.errorNetwork': string;
   // Student View
+  'student.classroom': string;
   'student.label': string;
   'student.newQuestion': string;
   'student.topicLabel': string;
@@ -108,6 +109,15 @@ type TranslationKeys = {
   'teacher.exportError': string;
   'teacher.tools': string;
   'teacher.exportSection': string;
+  'qr.menu': string;
+  'qr.title': string;
+  'qr.loading': string;
+  'qr.error': string;
+  'qr.copy': string;
+  'qr.copied': string;
+  'qr.close': string;
+  'qr.addressLabel': string;
+  'qr.virtual': string;
   'rooms.label': string;
   'rooms.switch': string;
   'rooms.create': string;
@@ -170,6 +180,7 @@ const en: TranslationKeys = {
   'teacherLogin.validating': 'Validating...',
   'teacherLogin.errorInvalid': 'Invalid password. Check the password configured for this project.',
   'teacherLogin.errorNetwork': 'Could not validate access right now.',
+  'student.classroom': 'Classroom',
   'student.label': 'Student',
   'student.newQuestion': 'New Question',
   'student.topicLabel': 'Test Topic Number',
@@ -221,6 +232,15 @@ const en: TranslationKeys = {
   'teacher.exportError': 'Could not generate the file. Check that teacher access is still valid.',
   'teacher.tools': 'Tools',
   'teacher.exportSection': 'Export the board',
+  'qr.menu': 'Show join QR',
+  'qr.title': 'Join by QR code',
+  'qr.loading': 'Generating...',
+  'qr.error': 'Could not generate the QR code.',
+  'qr.copy': 'Copy link',
+  'qr.copied': 'Copied',
+  'qr.close': 'Close',
+  'qr.addressLabel': 'Address',
+  'qr.virtual': 'on this computer only',
   'rooms.label': 'Classroom',
   'rooms.switch': 'Switch classroom',
   'rooms.create': 'New classroom',
@@ -276,6 +296,7 @@ const pt: TranslationKeys = {
   'teacherLogin.validating': 'Validando...',
   'teacherLogin.errorInvalid': 'Senha inválida. Verifique a senha configurada para este projeto.',
   'teacherLogin.errorNetwork': 'Não foi possível validar o acesso agora.',
+  'student.classroom': 'Sala de aula',
   'student.label': 'Aluno',
   'student.newQuestion': 'Nova Pergunta',
   'student.topicLabel': 'Número do Tópico da Prova',
@@ -327,6 +348,15 @@ const pt: TranslationKeys = {
   'teacher.exportError': 'Não foi possível gerar o arquivo. Verifique se o acesso do professor ainda é válido.',
   'teacher.tools': 'Ferramentas',
   'teacher.exportSection': 'Exportar o quadro',
+  'qr.menu': 'Mostrar QR de entrada',
+  'qr.title': 'Entrar pelo QR code',
+  'qr.loading': 'Gerando...',
+  'qr.error': 'Não foi possível gerar o QR code.',
+  'qr.copy': 'Copiar link',
+  'qr.copied': 'Copiado',
+  'qr.close': 'Fechar',
+  'qr.addressLabel': 'Endereço',
+  'qr.virtual': 'só neste computador',
   'rooms.label': 'Sala de aula',
   'rooms.switch': 'Trocar de sala',
   'rooms.create': 'Nova sala',
@@ -382,6 +412,7 @@ const es: TranslationKeys = {
   'teacherLogin.validating': 'Validando...',
   'teacherLogin.errorInvalid': 'Contraseña inválida. Verifica la contraseña configurada para este proyecto.',
   'teacherLogin.errorNetwork': 'No se pudo validar el acceso en este momento.',
+  'student.classroom': 'Aula',
   'student.label': 'Estudiante',
   'student.newQuestion': 'Nueva Pregunta',
   'student.topicLabel': 'Número del Tema del Examen',
@@ -433,6 +464,15 @@ const es: TranslationKeys = {
   'teacher.exportError': 'No se pudo generar el archivo. Comprueba que el acceso del profesor siga siendo válido.',
   'teacher.tools': 'Herramientas',
   'teacher.exportSection': 'Exportar el tablero',
+  'qr.menu': 'Mostrar QR de acceso',
+  'qr.title': 'Entrar con código QR',
+  'qr.loading': 'Generando...',
+  'qr.error': 'No se pudo generar el código QR.',
+  'qr.copy': 'Copiar enlace',
+  'qr.copied': 'Copiado',
+  'qr.close': 'Cerrar',
+  'qr.addressLabel': 'Dirección',
+  'qr.virtual': 'solo en este equipo',
   'rooms.label': 'Aula',
   'rooms.switch': 'Cambiar de aula',
   'rooms.create': 'Nueva aula',
@@ -488,6 +528,7 @@ const de: TranslationKeys = {
   'teacherLogin.validating': 'Wird überprüft...',
   'teacherLogin.errorInvalid': 'Ungültiges Passwort. Überprüfen Sie das konfigurierte Passwort.',
   'teacherLogin.errorNetwork': 'Der Zugang konnte jetzt nicht überprüft werden.',
+  'student.classroom': 'Klassenraum',
   'student.label': 'Schüler',
   'student.newQuestion': 'Neue Frage',
   'student.topicLabel': 'Themennummer der Prüfung',
@@ -539,6 +580,15 @@ const de: TranslationKeys = {
   'teacher.exportError': 'Die Datei konnte nicht erstellt werden. Prüfe, ob der Lehrkraft-Zugang noch gültig ist.',
   'teacher.tools': 'Werkzeuge',
   'teacher.exportSection': 'Tafel exportieren',
+  'qr.menu': 'Beitritts-QR zeigen',
+  'qr.title': 'Per QR-Code beitreten',
+  'qr.loading': 'Wird erstellt...',
+  'qr.error': 'QR-Code konnte nicht erstellt werden.',
+  'qr.copy': 'Link kopieren',
+  'qr.copied': 'Kopiert',
+  'qr.close': 'Schließen',
+  'qr.addressLabel': 'Adresse',
+  'qr.virtual': 'nur auf diesem Rechner',
   'rooms.label': 'Klassenraum',
   'rooms.switch': 'Klassenraum wechseln',
   'rooms.create': 'Neuer Klassenraum',
@@ -594,6 +644,7 @@ const ja: TranslationKeys = {
   'teacherLogin.validating': '検証中...',
   'teacherLogin.errorInvalid': 'パスワードが無効です。設定されたパスワードを確認してください。',
   'teacherLogin.errorNetwork': '現在アクセスを検証できません。',
+  'student.classroom': '教室',
   'student.label': '生徒',
   'student.newQuestion': '新しい質問',
   'student.topicLabel': '試験のトピック番号',
@@ -645,6 +696,15 @@ const ja: TranslationKeys = {
   'teacher.exportError': 'ファイルを生成できませんでした。教師アクセスが有効か確認してください。',
   'teacher.tools': 'ツール',
   'teacher.exportSection': 'ボードを書き出す',
+  'qr.menu': '参加用QRを表示',
+  'qr.title': 'QRコードで参加',
+  'qr.loading': '生成中...',
+  'qr.error': 'QRコードを生成できませんでした。',
+  'qr.copy': 'リンクをコピー',
+  'qr.copied': 'コピーしました',
+  'qr.close': '閉じる',
+  'qr.addressLabel': 'アドレス',
+  'qr.virtual': 'このPCのみ',
   'rooms.label': '教室',
   'rooms.switch': '教室を切り替える',
   'rooms.create': '新しい教室',
@@ -700,6 +760,7 @@ const zhHans: TranslationKeys = {
   'teacherLogin.validating': '正在验证…',
   'teacherLogin.errorInvalid': '密码无效。请检查本项目配置的密码。',
   'teacherLogin.errorNetwork': '目前无法验证访问权限。',
+  'student.classroom': '教室',
   'student.label': '学生',
   'student.newQuestion': '新建提问',
   'student.topicLabel': '试卷主题编号',
@@ -751,6 +812,15 @@ const zhHans: TranslationKeys = {
   'teacher.exportError': '无法生成文件。请检查教师访问权限是否仍然有效。',
   'teacher.tools': '工具',
   'teacher.exportSection': '导出问题板',
+  'qr.menu': '显示加入二维码',
+  'qr.title': '扫码加入',
+  'qr.loading': '生成中...',
+  'qr.error': '无法生成二维码。',
+  'qr.copy': '复制链接',
+  'qr.copied': '已复制',
+  'qr.close': '关闭',
+  'qr.addressLabel': '地址',
+  'qr.virtual': '仅限本机',
   'rooms.label': '课堂',
   'rooms.switch': '切换课堂',
   'rooms.create': '新建课堂',
@@ -806,6 +876,7 @@ const zhHant: TranslationKeys = {
   'teacherLogin.validating': '正在驗證…',
   'teacherLogin.errorInvalid': '密碼無效。請檢查本專案設定的密碼。',
   'teacherLogin.errorNetwork': '目前無法驗證存取權限。',
+  'student.classroom': '教室',
   'student.label': '學生',
   'student.newQuestion': '新增提問',
   'student.topicLabel': '試卷主題編號',
@@ -857,6 +928,15 @@ const zhHant: TranslationKeys = {
   'teacher.exportError': '無法產生檔案。請檢查教師存取權限是否仍然有效。',
   'teacher.tools': '工具',
   'teacher.exportSection': '匯出問題板',
+  'qr.menu': '顯示加入 QR Code',
+  'qr.title': '掃碼加入',
+  'qr.loading': '產生中...',
+  'qr.error': '無法產生 QR Code。',
+  'qr.copy': '複製連結',
+  'qr.copied': '已複製',
+  'qr.close': '關閉',
+  'qr.addressLabel': '位址',
+  'qr.virtual': '僅限本機',
   'rooms.label': '課堂',
   'rooms.switch': '切換課堂',
   'rooms.create': '新增課堂',

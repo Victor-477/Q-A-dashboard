@@ -174,6 +174,13 @@
                 <span data-t="stats.url">Server URL</span>
                 <strong id="mainStatServerUrl">-</strong>
               </div>
+              <!-- The join QR, beside the URL it encodes: a class scans it instead of
+                   typing an address and a code off the projector. -->
+              <div class="main-stat-item main-stat-full" id="mainStatQrRow" style="display: none;">
+                <span data-t="stats.qr">Student QR</span>
+                <div id="mainStatQr" class="qr-holder"></div>
+                <small id="mainStatQrHint" class="qr-hint"></small>
+              </div>
             </div>
           </section>
         </div>

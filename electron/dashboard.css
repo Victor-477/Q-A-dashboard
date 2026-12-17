@@ -1114,3 +1114,30 @@ input:checked + .slider:before {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+/* The join QR in the dashboard. White stays white in dark mode on purpose:
+   a scanner needs the light modules light, and an inverted code does not
+   read on most phones. */
+.qr-holder {
+  margin-top: 10px;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 10px;
+  width: 200px;
+  max-width: 100%;
+}
+
+.qr-holder svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.qr-hint {
+  display: block;
+  margin-top: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  opacity: 0.75;
+  word-break: break-all;
+}

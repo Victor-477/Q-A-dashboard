@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Question } from '../types';
-import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet, Wrench, ChevronDown } from 'lucide-react';
+import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet, Wrench, ChevronDown, QrCode } from 'lucide-react';
+import { RoomQrDialog } from './RoomQrDialog';
 import { useI18n } from '../i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -28,6 +29,7 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
 
   // Clicking anywhere else closes the menu, so it never sits open over the
@@ -208,6 +210,16 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
               >
                 {teacherToken && (
                   <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setToolsOpen(false); setQrOpen(true); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      {t('qr.menu')}
+                    </button>
+                    <div className="my-1.5 border-t border-gray-200 dark:border-gray-700" />
                     <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
                       {t('teacher.exportSection')}
                     </p>
@@ -451,6 +463,10 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
           )}
         </AnimatePresence>
       </div>
+
+      {qrOpen && teacherToken && (
+        <RoomQrDialog teacherToken={teacherToken} onClose={() => setQrOpen(false)} />
+      )}
     </div>
   );
 }

@@ -74,6 +74,13 @@ export function useQuestions() {
   const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(false);
   // Whether this server is published with a room code. Reported by /api/config.
   const [requiresRoomCode, setRequiresRoomCode] = useState(false);
+
+  /**
+   * The room this device is connected to, as the server names it on every
+   * connect. Kept here rather than read back from localStorage so that a room
+   * the teacher renames is correct on screen without a reload.
+   */
+  const [room, setRoom] = useState<{ id: string; name: string } | null>(null);
   // The stream must not open before /api/config has answered, or a gated server
   // answers 403 and the client shows a connection error instead of the form.
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -155,6 +162,11 @@ export function useQuestions() {
         setLoading(false);
         setError(null);
         attempt = 0;
+      });
+
+      es.addEventListener('room_info', (e) => {
+        const data = JSON.parse(e.data);
+        setRoom({ id: data.id, name: typeof data.name === 'string' ? data.name : '' });
       });
 
       es.addEventListener('new_question', (e) => {
@@ -347,5 +359,5 @@ export function useQuestions() {
     setRoomJoins(count => count + 1);
   }, []);
 
-  return { questions: translatedQuestions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
+  return { questions: translatedQuestions, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
 }

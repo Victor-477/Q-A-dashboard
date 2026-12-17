@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
 import { Question } from '../types';
-import { Send, BookOpen, UserRound, Pencil, History } from 'lucide-react';
+import { Send, BookOpen, UserRound, Pencil, History, School } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { motion } from 'motion/react';
 
 interface StudentViewProps {
   questions: Question[];
+  /** The class this device is in, as the server named it. Absent on the open board. */
+  roomName?: string;
   studentName: string;
   onSubmitQuestion: (topicNumber: string, text: string, studentName: string) => Promise<void>;
   onChangeStudentName: () => void;
 }
 
-export function StudentView({ questions, studentName, onSubmitQuestion, onChangeStudentName }: StudentViewProps) {
+export function StudentView({ questions, roomName, studentName, onSubmitQuestion, onChangeStudentName }: StudentViewProps) {
   const { t, formatDate } = useI18n();
   const [topicNumber, setTopicNumber] = useState('');
   const [text, setText] = useState('');
@@ -38,6 +40,19 @@ export function StudentView({ questions, studentName, onSubmitQuestion, onChange
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-8 w-full max-w-7xl mx-auto items-start">
       <div className="md:col-span-1 bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 sticky top-8">
+        {/* Which class this is. Shown only when the room has a name: on the open
+            main board there is one board and nothing to confuse it with. */}
+        {roomName && (
+          <div className="mb-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <School className="h-5 w-5 flex-none text-gray-500 dark:text-gray-400" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{t('student.classroom')}</p>
+                <p className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">{roomName}</p>
+              </div>
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3 mb-6 rounded-xl border border-indigo-100 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/30 px-4 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <UserRound className="h-5 w-5 flex-none text-indigo-600 dark:text-indigo-400" />
