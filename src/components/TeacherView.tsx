@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Question } from '../types';
 import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet, Wrench, ChevronDown, QrCode } from 'lucide-react';
 import { RoomQrDialog } from './RoomQrDialog';
+import { withRoomHeaders } from '../lib/room';
 import { useI18n } from '../i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -136,8 +137,10 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
     setExporting(kind);
     try {
       const path = kind === 'pdf' ? '/api/questions/export/pdf' : '/api/questions/export';
+      // With the room token, or the export is of the main board rather than
+      // the class whose questions are on screen.
       const res = await fetch(`${path}${includeArchived ? '?all=1' : ''}`, {
-        headers: { Authorization: `Bearer ${teacherToken}` }
+        headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
       });
       if (!res.ok) {
         throw new Error(res.status === 401 ? 'Teacher access has expired' : `Export failed (${res.status})`);

@@ -368,9 +368,12 @@ export function useQuestions() {
   };
 
   const clearBoard = async (teacherToken: string) => {
+    // The room token decides which board is cleared. Without it the server
+    // falls back to the main board, so the class on screen stayed full while
+    // a board nobody was looking at was the one archived.
     const res = await fetch('/api/questions', {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${teacherToken}` }
+      headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
     });
     if (!res.ok) {
       throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not clear the board');
