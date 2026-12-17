@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Question } from '../types';
+import { Announcement, Question } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { clearRoomToken, eventsUrl, getRoomToken, withRoomHeaders } from '../lib/room';
 
@@ -69,6 +69,10 @@ async function translateBatch(texts: string[], targetLocale: string): Promise<st
 export function useQuestions() {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [translatedQuestions, setTranslatedQuestions] = useState<Question[]>([]);
+  // Notices pinned above the board. The server sends the whole list every time
+  // one changes, so this is a plain replace -- there is no delta to merge.
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [translatedAnnouncements, setTranslatedAnnouncements] = useState<Announcement[]>([]);
   // Starts false: translation is opt-in server-side, so nothing is requested
   // until /api/config confirms a provider is configured.
   const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(false);
@@ -169,6 +173,11 @@ export function useQuestions() {
         setRoom({ id: data.id, name: typeof data.name === 'string' ? data.name : '' });
       });
 
+      es.addEventListener('announcements', (e) => {
+        const data = JSON.parse(e.data);
+        setAnnouncements(Array.isArray(data) ? data : []);
+      });
+
       es.addEventListener('new_question', (e) => {
         const data = JSON.parse(e.data);
         setQuestions(prev => {
@@ -250,6 +259,7 @@ export function useQuestions() {
 
     if (!autoTranslateEnabled) {
       setTranslatedQuestions(questions);
+      setTranslatedAnnouncements(announcements);
       return;
     }
 
@@ -259,14 +269,23 @@ export function useQuestions() {
       const pending: string[] = [];
       const seen = new Set<string>();
 
+      const sources: (string | undefined)[] = [];
       for (const q of questions) {
-        for (const value of [q.text, q.answer]) {
-          if (!value) continue;
-          const key = `${value}::${locale}`;
-          if (translationCache.has(key) || seen.has(key)) continue;
-          seen.add(key);
-          pending.push(value);
-        }
+        sources.push(q.text, q.answer);
+      }
+      // A notice is read by the same students as the questions are, so leaving
+      // it in the teacher's language while the board around it is translated
+      // would be the one untranslated thing on screen.
+      for (const a of announcements) {
+        sources.push(a.text);
+      }
+
+      for (const value of sources) {
+        if (!value) continue;
+        const key = `${value}::${locale}`;
+        if (translationCache.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        pending.push(value);
       }
 
       if (pending.length > 0) {
@@ -283,8 +302,14 @@ export function useQuestions() {
         answer: q.answer ? translationCache.get(`${q.answer}::${locale}`) ?? q.answer : q.answer,
       }));
 
+      const translatedNotices = announcements.map((a) => ({
+        ...a,
+        text: translationCache.get(`${a.text}::${locale}`) ?? a.text
+      }));
+
       if (active) {
         setTranslatedQuestions(translated);
+        setTranslatedAnnouncements(translatedNotices);
       }
     }
 
@@ -293,7 +318,7 @@ export function useQuestions() {
     return () => {
       active = false;
     };
-  }, [questions, locale, autoTranslateEnabled]);
+  }, [questions, announcements, locale, autoTranslateEnabled]);
 
   const submitQuestion = async (topicNumber: string, text: string, studentName: string) => {
     const res = await fetch('/api/questions', {
@@ -352,6 +377,33 @@ export function useQuestions() {
     }
   };
 
+  const postAnnouncement = async (topicNumber: string, text: string, teacherToken: string) => {
+    // The room token as well as the teacher token: the server reads the room
+    // off the token this device holds, so without it the notice is pinned to
+    // the main board instead of the class on screen.
+    const res = await fetch('/api/announcements', {
+      method: 'POST',
+      headers: withRoomHeaders({
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${teacherToken}`
+      }),
+      body: JSON.stringify({ topicNumber, text })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not post the notice');
+    }
+  };
+
+  const removeAnnouncement = async (id: string, teacherToken: string) => {
+    const res = await fetch(`/api/announcements/${id}`, {
+      method: 'DELETE',
+      headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not remove the notice');
+    }
+  };
+
   /** Called after the student enters the room code, to open the stream. */
   const notifyRoomJoined = useCallback(() => {
     setLoading(true);
@@ -359,5 +411,5 @@ export function useQuestions() {
     setRoomJoins(count => count + 1);
   }, []);
 
-  return { questions: translatedQuestions, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
+  return { questions: translatedQuestions, announcements: translatedAnnouncements, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard, postAnnouncement, removeAnnouncement };
 }

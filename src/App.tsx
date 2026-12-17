@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import { StudentView } from './components/StudentView';
 import { TeacherView } from './components/TeacherView';
+import { AnnouncementBoard } from './components/AnnouncementBoard';
 import { RoomSelector } from './components/RoomSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { ThemeToggle } from './components/ThemeToggle';
@@ -53,7 +54,7 @@ export default function App() {
   const [teacherPassword, setTeacherPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const { questions, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
+  const { questions, announcements, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard, postAnnouncement, removeAnnouncement } = useQuestions();
   const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
   // Which room the stored token belongs to, so the teacher's header can name it
   // after a reload without asking the server again.
@@ -279,6 +280,38 @@ export default function App() {
     }
   };
 
+  const handlePostAnnouncement = async (topicNumber: string, text: string) => {
+    if (!teacherSession?.token) {
+      throw new Error('Teacher is not authenticated');
+    }
+
+    try {
+      await postAnnouncement(topicNumber, text, teacherSession.token);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Teacher access has expired') {
+        window.localStorage.removeItem(TEACHER_SESSION_KEY);
+        setTeacherSession(null);
+      }
+      throw err;
+    }
+  };
+
+  const handleRemoveAnnouncement = async (id: string) => {
+    if (!teacherSession?.token) {
+      throw new Error('Teacher is not authenticated');
+    }
+
+    try {
+      await removeAnnouncement(id, teacherSession.token);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Teacher access has expired') {
+        window.localStorage.removeItem(TEACHER_SESSION_KEY);
+        setTeacherSession(null);
+      }
+      throw err;
+    }
+  };
+
   const handleClearBoard = async () => {
     if (!teacherSession?.token) {
       throw new Error('Teacher is not authenticated');
@@ -442,6 +475,22 @@ export default function App() {
                     </button>
                   </form>
                 </AccessPanel>
+              )}
+
+              {/* Above both boards, full width, before anything else on the
+                  page. A correction that has to be scrolled to is a correction
+                  the class asks about anyway. */}
+              {/* The composer and the withdraw buttons hang on the teacher
+                  route, not on a stored teacher session: a teacher who opens
+                  the student page on the projector is looking at what the
+                  class sees, and those buttons do not belong on that screen. */}
+              {!needsRoomCode && (isStudentIdentified || isTeacherAuthenticated) && (
+                <AnnouncementBoard
+                  announcements={announcements}
+                  teacherToken={isTeacherAuthenticated ? teacherSession?.token : undefined}
+                  onPost={handlePostAnnouncement}
+                  onRemove={handleRemoveAnnouncement}
+                />
               )}
 
               {!needsRoomCode && role === 'student' && isStudentIdentified && (

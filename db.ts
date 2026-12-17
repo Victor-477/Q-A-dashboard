@@ -32,6 +32,22 @@ export interface Room {
  * means an existing database needs no row rewritten: the column is added with
  * this as its default.
  */
+export interface Announcement {
+  id: string;
+  /** Which room the notice belongs to. A notice never crosses rooms. */
+  roomId: string;
+  /**
+   * The topic the notice is about, written exactly as the teacher typed it, or
+   * an empty string for a notice about the lesson as a whole. Free text for the
+   * same reason a question's topic is: a board numbered "1.22.1" is normal.
+   */
+  topicNumber: string;
+  text: string;
+  /** The teacher's name, when the session carried one. */
+  createdBy: string;
+  createdAt: string;
+}
+
 export const DEFAULT_ROOM_ID = "default";
 
 type Row = Record<string, any>;
@@ -157,6 +173,27 @@ export function initDatabase() {
       value TEXT NOT NULL
     )
   `);
+
+  // Notices a teacher pins above the board: a typo in the handout, a topic to
+  // skip. Stored rather than broadcast and forgotten, so a student who joins
+  // ten minutes late still sees the correction the rest of the class got.
+  // Withdrawn notices are deleted outright instead of flagged inactive -- a
+  // correction that is no longer true has no reason to stay readable, and the
+  // period report counts questions, not notices.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS announcements (
+      id           TEXT PRIMARY KEY,
+      room_id      TEXT NOT NULL,
+      topic_number TEXT NOT NULL DEFAULT '',
+      text         TEXT NOT NULL,
+      created_by   TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL
+    )
+  `);
+
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_announcements_room ON announcements (room_id, created_at)"
+  );
 
   purgeExpiredSessions();
 
@@ -491,6 +528,64 @@ export function archiveActiveQuestions(roomId: string) {
 
 export function countStoredQuestions() {
   const row = requireDb().prepare("SELECT COUNT(*) AS total FROM questions").get();
+  return Number(row?.total ?? 0);
+}
+
+// ----------------------------------------------------------- announcements
+
+function toAnnouncement(row: Row): Announcement {
+  return {
+    id: String(row.id),
+    roomId: String(row.room_id),
+    topicNumber: String(row.topic_number ?? ""),
+    text: String(row.text),
+    createdBy: String(row.created_by ?? ""),
+    createdAt: String(row.created_at)
+  };
+}
+
+/** Newest first: the most recent correction is the one that matters. */
+export function listAnnouncements(roomId: string): Announcement[] {
+  return requireDb()
+    .prepare(
+      "SELECT * FROM announcements WHERE room_id = ? ORDER BY created_at DESC, rowid DESC"
+    )
+    .all(roomId)
+    .map(toAnnouncement);
+}
+
+export function insertAnnouncement(announcement: Announcement) {
+  requireDb()
+    .prepare(
+      `INSERT INTO announcements (id, room_id, topic_number, text, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      announcement.id,
+      announcement.roomId,
+      announcement.topicNumber,
+      announcement.text,
+      announcement.createdBy,
+      announcement.createdAt
+    );
+}
+
+/**
+ * Deletes one notice, but only from the room that asked. The room is part of
+ * the WHERE clause rather than checked beforehand: a teacher holding one
+ * class's token cannot withdraw another class's notice by guessing an id.
+ */
+export function deleteAnnouncement(roomId: string, id: string) {
+  const result = requireDb()
+    .prepare("DELETE FROM announcements WHERE room_id = ? AND id = ?")
+    .run(roomId, id);
+  return Number(result.changes) > 0;
+}
+
+export function countAnnouncements(roomId: string) {
+  const row = requireDb()
+    .prepare("SELECT COUNT(*) AS total FROM announcements WHERE room_id = ?")
+    .get(roomId);
   return Number(row?.total ?? 0);
 }
 

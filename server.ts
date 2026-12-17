@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import * as XLSX from "xlsx";
 import PDFDocument from "pdfkit";
 import {
+  Announcement,
   Question,
   Room,
   TeacherSession,
@@ -17,12 +18,15 @@ import {
   findRoomById,
   codeIsTaken,
   countStoredQuestions,
+  deleteAnnouncement,
   deleteSession,
   findSession,
   initDatabase,
+  insertAnnouncement,
   insertQuestion,
   insertSession,
   insertRoom,
+  listAnnouncements,
   listRooms,
   loadActiveQuestions,
   loadAllActiveQuestions,
@@ -552,6 +556,16 @@ async function startServer() {
       `event: room_info\ndata: ${JSON.stringify({ id: room.id, name: room.name })}\n\n`
     );
 
+    // Any notice the teacher has pinned, in full. A student who joins ten
+    // minutes late gets the correction the rest of the class already saw --
+    // which is the whole point of storing notices instead of broadcasting
+    // them once. Every later change resends the whole list under this same
+    // event, so a reconnect and an edit take the identical code path and
+    // there is no delta to merge wrongly.
+    res.write(
+      `event: announcements\ndata: ${JSON.stringify(listAnnouncements(room.id))}\n\n`
+    );
+
     req.on("close", () => {
       set.delete(res);
     });
@@ -911,6 +925,98 @@ async function startServer() {
       questions: includeArchived ? loadAllQuestions(room.id) : boardOf(room.id)
     };
   };
+
+  // ------------------------------------------------------------- announcements
+
+  /**
+   * A notice the teacher pins above the board: a typo in the handout, a topic
+   * to skip. It answers a question nobody has asked yet, which is why it is
+   * not a question -- it needs no author, no answer, and it must be visible
+   * before anyone types.
+   *
+   * Read with the room token, exactly like the board: a notice is part of what
+   * the class sees. Written with a teacher session, like an answer.
+   */
+  app.get("/api/announcements", requireRoom, (req, res) => {
+    res.json(listAnnouncements(roomOf(req).id));
+  });
+
+  app.post("/api/announcements", (req, res) => {
+    const teacherSession = getTeacherSession(req);
+    if (!teacherSession) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const text = typeof req.body.text === "string" ? req.body.text.trim() : "";
+    // Optional, and free text when given: the same label a student types into
+    // the question form, so "1.22.1" matches "1.22.1" and the notice lands
+    // beside the questions it is about.
+    const topicNumber =
+      typeof req.body.topicNumber === "string" ? req.body.topicNumber.trim() : "";
+
+    if (!text || text.length > 500 || topicNumber.length > 20) {
+      res.status(400).json({ error: "Invalid payload" });
+      return;
+    }
+
+    const announcement: Announcement = {
+      id: randomUUID(),
+      roomId: room.id,
+      topicNumber,
+      text,
+      createdBy: teacherSession.name || "",
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      insertAnnouncement(announcement);
+    } catch (error) {
+      console.error("Failed to persist announcement:", error);
+      res.status(500).json({ error: "Failed to save the notice" });
+      return;
+    }
+
+    notifyRoom(room.id, "announcements", listAnnouncements(room.id));
+    res.status(201).json(announcement);
+  });
+
+  app.delete("/api/announcements/:id", (req, res) => {
+    const teacherSession = getTeacherSession(req);
+    if (!teacherSession) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    let removed: boolean;
+    try {
+      removed = deleteAnnouncement(room.id, req.params.id);
+    } catch (error) {
+      console.error("Failed to remove announcement:", error);
+      res.status(500).json({ error: "Failed to remove the notice" });
+      return;
+    }
+
+    if (!removed) {
+      res.status(404).json({ error: "Notice not found" });
+      return;
+    }
+
+    notifyRoom(room.id, "announcements", listAnnouncements(room.id));
+    res.json({ removed: true });
+  });
 
   app.get("/api/questions/export", (req, res) => {
     if (!isExportAuthorized(req)) {
