@@ -17,6 +17,12 @@
  *   POST {QA_TRANSLATE_URL}/translate
  *   { "q": "...", "source": "auto", "target": "pt", "format": "text" }
  *   -> { "translatedText": "..." }
+ *
+ * MyMemory is understood as well, because a school that cannot run a
+ * container needs somewhere to point this. It is recognised by its address
+ * and spoken to in its own protocol; everything else here -- the cache, the
+ * cooldown, the fallback chain, degrading to the original text -- is the
+ * same whichever kind answers.
  */
 
 const TIMEOUT_MS = 8000;
@@ -44,17 +50,56 @@ const PROVIDER_LOCALES: Record<string, string> = {
   "zh-Hant": "zt"
 };
 
+/** The same two, as MyMemory spells them. */
+const MYMEMORY_LOCALES: Record<string, string> = {
+  "zh-Hans": "zh-CN",
+  "zh-Hant": "zh-TW"
+};
+
+/**
+ * MyMemory takes 500 bytes per request, and an answer here may be a
+ * thousand characters -- in Portuguese, where an accent costs two bytes
+ * each. Long text is sent in pieces cut at sentence ends.
+ */
+const MYMEMORY_MAX_BYTES = 480;
+
+type ProviderKind = "libretranslate" | "mymemory";
+
 interface Provider {
   url: string;
   apiKey: string;
+  kind: ProviderKind;
   /** Epoch ms until which this provider is skipped on the first pass. */
   failedUntil: number;
   lastError: string | null;
 }
 
-function makeProvider(url: string, apiKey: string): Provider | null {
+/**
+ * Which protocol an address speaks.
+ *
+ * Inferred from the host, so pointing QA_TRANSLATE_URL at MyMemory is all a
+ * teacher has to do. QA_TRANSLATE_KIND overrides it for a mirror or a proxy
+ * sitting on an address that does not say what it is.
+ */
+function kindFor(url: string, override: string | undefined): ProviderKind {
+  const explicit = override?.trim().toLowerCase();
+  if (explicit === "mymemory" || explicit === "libretranslate") {
+    return explicit;
+  }
+  return /(^|\.)mymemory\./i.test(hostOf(url)) ? "mymemory" : "libretranslate";
+}
+
+function makeProvider(url: string, apiKey: string, kindOverride?: string): Provider | null {
   const trimmed = url.trim().replace(/\/+$/, "");
-  return trimmed ? { url: trimmed, apiKey: apiKey.trim(), failedUntil: 0, lastError: null } : null;
+  return trimmed
+    ? {
+        url: trimmed,
+        apiKey: apiKey.trim(),
+        kind: kindFor(trimmed, kindOverride),
+        failedUntil: 0,
+        lastError: null
+      }
+    : null;
 }
 
 /**
@@ -67,10 +112,15 @@ function makeProvider(url: string, apiKey: string): Provider | null {
  * on the network, a public instance — is tried before giving up.
  */
 const providers: Provider[] = [
-  makeProvider(process.env.QA_TRANSLATE_URL ?? "", process.env.QA_TRANSLATE_API_KEY ?? ""),
+  makeProvider(
+    process.env.QA_TRANSLATE_URL ?? "",
+    process.env.QA_TRANSLATE_API_KEY ?? "",
+    process.env.QA_TRANSLATE_KIND
+  ),
   makeProvider(
     process.env.QA_TRANSLATE_FALLBACK_URL ?? "",
-    process.env.QA_TRANSLATE_FALLBACK_API_KEY ?? process.env.QA_TRANSLATE_API_KEY ?? ""
+    process.env.QA_TRANSLATE_FALLBACK_API_KEY ?? process.env.QA_TRANSLATE_API_KEY ?? "",
+    process.env.QA_TRANSLATE_FALLBACK_KIND
   )
 ].filter((provider): provider is Provider => provider !== null);
 
@@ -99,6 +149,7 @@ export function translationProviderStatus() {
   return providers.map((provider, index) => ({
     host: hostOf(provider.url),
     role: index === 0 ? "primary" : "fallback",
+    kind: provider.kind,
     healthy: provider.failedUntil <= now,
     retryInSeconds: provider.failedUntil > now ? Math.ceil((provider.failedUntil - now) / 1000) : 0,
     lastError: provider.lastError
@@ -128,8 +179,154 @@ function cacheSet(key: string, value: string) {
  * Translates one string. Returns the original text on any failure, so a
  * provider being down degrades to untranslated content rather than an error.
  */
+/**
+ * Cuts text into pieces MyMemory will accept, at sentence ends.
+ *
+ * Sentence ends first, because a translator given half a sentence returns
+ * half a thought. Only when a single sentence is itself too long does this
+ * fall back to word boundaries, and only then to a hard cut.
+ */
+export function splitForMyMemory(text: string, maxBytes = MYMEMORY_MAX_BYTES): string[] {
+  const size = (value: string) => Buffer.byteLength(value, "utf8");
+  if (size(text) <= maxBytes) {
+    return [text];
+  }
+
+  // Delimiters stay attached to the sentence they close.
+  const sentences = text.match(/[^.!?\n]+[.!?\n]*\s*/g) ?? [text];
+  const chunks: string[] = [];
+  let current = "";
+
+  const pushOversized = (piece: string) => {
+    let rest = piece;
+    while (size(rest) > maxBytes) {
+      // Walk back to the last space that still fits, so words stay whole.
+      let cut = rest.length;
+      while (cut > 1 && size(rest.slice(0, cut)) > maxBytes) {
+        cut -= 1;
+      }
+      const space = rest.lastIndexOf(" ", cut);
+      const at = space > maxBytes / 4 ? space : cut;
+      chunks.push(rest.slice(0, at).trim());
+      rest = rest.slice(at);
+    }
+    current = rest;
+  };
+
+  for (const sentence of sentences) {
+    if (size(sentence) > maxBytes) {
+      if (current.trim()) chunks.push(current.trim());
+      current = "";
+      pushOversized(sentence);
+    } else if (size(current + sentence) > maxBytes) {
+      if (current.trim()) chunks.push(current.trim());
+      current = sentence;
+    } else {
+      current += sentence;
+    }
+  }
+
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.filter((chunk) => chunk.length > 0);
+}
+
+/**
+ * MyMemory answers 200 with the refusal in the body.
+ *
+ * A used-up daily quota, an unsupported pair, an invalid email: all arrive
+ * as a normal response whose translated text is an English shout. Treating
+ * those as a translation would put "MYMEMORY WARNING: YOU USED ALL
+ * AVAILABLE FREE TRANSLATIONS FOR TODAY" on the board in front of a class,
+ * so they are read as the failures they are and the chain moves on.
+ */
+function myMemoryRefusal(status: unknown, translated: string): string | null {
+  const code = typeof status === "number" ? status : Number(status);
+  if (Number.isFinite(code) && code !== 200) {
+    return `answered ${code}`;
+  }
+  if (/^\s*(MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID|'\w+' IS AN INVALID)/i.test(translated)) {
+    return translated.slice(0, 120);
+  }
+  return null;
+}
+
+/**
+ * One MyMemory request. GET with the text in the query string, which is
+ * their API, so the pieces are kept small for that reason too.
+ *
+ * `de` is the contact address MyMemory asks anonymous callers for; with one
+ * the free allowance is ten times larger. It is only ever the address the
+ * person running the server put in QA_TRANSLATE_EMAIL -- never a student's,
+ * never a teacher's, and nothing else about anyone is sent.
+ */
+async function askMyMemoryOnce(provider: Provider, text: string, target: string, source: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+
+  try {
+    const query = new URLSearchParams({
+      q: text,
+      langpair: `${source}|${MYMEMORY_LOCALES[target] ?? target}`
+    });
+    const email = process.env.QA_TRANSLATE_EMAIL?.trim();
+    if (email) query.set("de", email);
+    if (provider.apiKey) query.set("key", provider.apiKey);
+
+    const response = await fetch(`${provider.url}/get?${query}`, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`responded ${response.status}`);
+    }
+
+    const payload = (await response.json()) as {
+      responseData?: { translatedText?: unknown };
+      responseStatus?: unknown;
+    };
+    const translated =
+      typeof payload.responseData?.translatedText === "string" ? payload.responseData.translatedText : null;
+
+    if (!translated) {
+      throw new Error("returned no translatedText");
+    }
+
+    const refusal = myMemoryRefusal(payload.responseStatus, translated);
+    if (refusal) {
+      throw new Error(refusal);
+    }
+
+    return translated;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * MyMemory has no "auto": every request must name the language the text is
+ * in. QA_TRANSLATE_SOURCE says which, defaulting to Portuguese because that
+ * is the language this board is taught in. A question typed in another
+ * language still translates -- MyMemory matches on the text, not on the
+ * label -- it just does so less well, which is the price of a provider that
+ * needs no container and no account.
+ */
+async function askMyMemory(provider: Provider, text: string, target: string) {
+  const source = process.env.QA_TRANSLATE_SOURCE?.trim() || "pt";
+  if ((MYMEMORY_LOCALES[target] ?? target).toLowerCase() === source.toLowerCase()) {
+    return text;
+  }
+
+  const chunks = splitForMyMemory(text);
+  const parts: string[] = [];
+  for (const chunk of chunks) {
+    parts.push(await askMyMemoryOnce(provider, chunk, target, source));
+  }
+  return parts.join(" ").trim();
+}
+
 /** One attempt against one provider. Throws so the caller can try the next. */
 async function askProvider(provider: Provider, text: string, target: string) {
+  if (provider.kind === "mymemory") {
+    return askMyMemory(provider, text, target);
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 

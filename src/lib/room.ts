@@ -32,10 +32,43 @@ export function clearRoomToken() {
   }
 }
 
+const VOTER_ID_KEY = 'qa-board.voterId';
+
+/**
+ * This device's id for voting, made up once and kept.
+ *
+ * A board has no accounts, so "one vote per student" can only mean one vote
+ * per device. The server never issues this: an issued id would be another
+ * thing to expire and get wrong, and this one only has to be stable and
+ * unlike anybody else's. The server stores it hashed with the room id, so it
+ * identifies nothing on its own.
+ *
+ * A device that cannot keep storage gets a fresh id per page load, which
+ * costs a duplicate vote rather than an error on screen.
+ */
+export function getVoterId(): string {
+  try {
+    const stored = window.localStorage.getItem(VOTER_ID_KEY);
+    if (stored && stored.length >= 8) {
+      return stored;
+    }
+    const made = crypto.randomUUID();
+    window.localStorage.setItem(VOTER_ID_KEY, made);
+    return made;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
 /** Adds the room token to a set of request headers, when there is one. */
 export function withRoomHeaders(headers: Record<string, string> = {}): Record<string, string> {
   const token = getRoomToken();
   return token ? { ...headers, 'X-Room-Token': token } : headers;
+}
+
+/** Room token plus the voting identity, for the two vote endpoints. */
+export function withVoterHeaders(headers: Record<string, string> = {}): Record<string, string> {
+  return withRoomHeaders({ ...headers, 'X-Voter-Id': getVoterId() });
 }
 
 /**
@@ -44,7 +77,11 @@ export function withRoomHeaders(headers: Record<string, string> = {}): Record<st
  */
 export function eventsUrl(): string {
   const token = getRoomToken();
-  return token ? `/api/events?room=${encodeURIComponent(token)}` : '/api/events';
+  // The voter id goes along so the stream's opening snapshot can mark this
+  // device's own votes. It is opaque and not a secret; the room token in the
+  // same query string is the one that decides anything.
+  const voter = `voter=${encodeURIComponent(getVoterId())}`;
+  return token ? `/api/events?room=${encodeURIComponent(token)}&${voter}` : `/api/events?${voter}`;
 }
 
 /** A classroom as the teacher's own endpoints report it. */

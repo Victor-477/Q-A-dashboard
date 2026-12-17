@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Question } from '../types';
+import { Announcement, PollState, Question } from '../types';
 import { useI18n } from '../i18n/I18nContext';
-import { clearRoomToken, eventsUrl, getRoomToken, withRoomHeaders } from '../lib/room';
+import { clearRoomToken, eventsUrl, getRoomToken, withRoomHeaders, withVoterHeaders } from '../lib/room';
 
 // Per-tab cache, so switching locales back and forth does not re-request.
 // The server keeps its own shared cache; this one only avoids round trips.
@@ -69,11 +69,28 @@ async function translateBatch(texts: string[], targetLocale: string): Promise<st
 export function useQuestions() {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [translatedQuestions, setTranslatedQuestions] = useState<Question[]>([]);
+  // Notices pinned above the board. The server sends the whole list every time
+  // one changes, so this is a plain replace -- there is no delta to merge.
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  // Vote counts by question id, and the subset this device cast. Kept beside
+  // the questions rather than inside them: a count is not part of what the
+  // student wrote, and keeping it out means a vote never rewrites a question.
+  const [voteCounts, setVoteCounts] = useState<Record<string, number>>({});
+  const [myVotes, setMyVotes] = useState<string[]>([]);
+  const [pollState, setPollState] = useState<PollState>({ poll: null, counts: null, total: 0, mine: null });
+  const [translatedAnnouncements, setTranslatedAnnouncements] = useState<Announcement[]>([]);
   // Starts false: translation is opt-in server-side, so nothing is requested
   // until /api/config confirms a provider is configured.
   const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(false);
   // Whether this server is published with a room code. Reported by /api/config.
   const [requiresRoomCode, setRequiresRoomCode] = useState(false);
+
+  /**
+   * The room this device is connected to, as the server names it on every
+   * connect. Kept here rather than read back from localStorage so that a room
+   * the teacher renames is correct on screen without a reload.
+   */
+  const [room, setRoom] = useState<{ id: string; name: string } | null>(null);
   // The stream must not open before /api/config has answered, or a gated server
   // answers 403 and the client shows a connection error instead of the form.
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -157,6 +174,41 @@ export function useQuestions() {
         attempt = 0;
       });
 
+      es.addEventListener('room_info', (e) => {
+        const data = JSON.parse(e.data);
+        setRoom({ id: data.id, name: typeof data.name === 'string' ? data.name : '' });
+      });
+
+      es.addEventListener('poll', (e) => {
+        const data = JSON.parse(e.data);
+        // A broadcast carries no `mine`, because it goes to the whole room.
+        // Keeping the answer this device already knows is its own is the
+        // difference between a tally update and the board forgetting what
+        // the student just picked.
+        setPollState(prev => ({
+          poll: data.poll ?? null,
+          counts: data.counts ?? null,
+          total: data.total ?? 0,
+          mine: 'mine' in data ? data.mine : (data.poll?.id === prev.poll?.id ? prev.mine : null)
+        }));
+      });
+
+      es.addEventListener('votes', (e) => {
+        const data = JSON.parse(e.data);
+        setVoteCounts(data?.counts ?? {});
+        setMyVotes(Array.isArray(data?.mine) ? data.mine : []);
+      });
+
+      es.addEventListener('question_voted', (e) => {
+        const data = JSON.parse(e.data);
+        setVoteCounts(prev => ({ ...prev, [data.id]: data.votes }));
+      });
+
+      es.addEventListener('announcements', (e) => {
+        const data = JSON.parse(e.data);
+        setAnnouncements(Array.isArray(data) ? data : []);
+      });
+
       es.addEventListener('new_question', (e) => {
         const data = JSON.parse(e.data);
         setQuestions(prev => {
@@ -180,6 +232,8 @@ export function useQuestions() {
 
       es.addEventListener('board_cleared', () => {
         setQuestions([]);
+        setVoteCounts({});
+        setMyVotes([]);
         addNotification(t('notify.boardCleared'));
       });
 
@@ -238,6 +292,7 @@ export function useQuestions() {
 
     if (!autoTranslateEnabled) {
       setTranslatedQuestions(questions);
+      setTranslatedAnnouncements(announcements);
       return;
     }
 
@@ -247,14 +302,23 @@ export function useQuestions() {
       const pending: string[] = [];
       const seen = new Set<string>();
 
+      const sources: (string | undefined)[] = [];
       for (const q of questions) {
-        for (const value of [q.text, q.answer]) {
-          if (!value) continue;
-          const key = `${value}::${locale}`;
-          if (translationCache.has(key) || seen.has(key)) continue;
-          seen.add(key);
-          pending.push(value);
-        }
+        sources.push(q.text, q.answer);
+      }
+      // A notice is read by the same students as the questions are, so leaving
+      // it in the teacher's language while the board around it is translated
+      // would be the one untranslated thing on screen.
+      for (const a of announcements) {
+        sources.push(a.text);
+      }
+
+      for (const value of sources) {
+        if (!value) continue;
+        const key = `${value}::${locale}`;
+        if (translationCache.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        pending.push(value);
       }
 
       if (pending.length > 0) {
@@ -271,8 +335,14 @@ export function useQuestions() {
         answer: q.answer ? translationCache.get(`${q.answer}::${locale}`) ?? q.answer : q.answer,
       }));
 
+      const translatedNotices = announcements.map((a) => ({
+        ...a,
+        text: translationCache.get(`${a.text}::${locale}`) ?? a.text
+      }));
+
       if (active) {
         setTranslatedQuestions(translated);
+        setTranslatedAnnouncements(translatedNotices);
       }
     }
 
@@ -281,7 +351,7 @@ export function useQuestions() {
     return () => {
       active = false;
     };
-  }, [questions, locale, autoTranslateEnabled]);
+  }, [questions, announcements, locale, autoTranslateEnabled]);
 
   const submitQuestion = async (topicNumber: string, text: string, studentName: string) => {
     const res = await fetch('/api/questions', {
@@ -331,12 +401,129 @@ export function useQuestions() {
   };
 
   const clearBoard = async (teacherToken: string) => {
+    // The room token decides which board is cleared. Without it the server
+    // falls back to the main board, so the class on screen stayed full while
+    // a board nobody was looking at was the one archived.
     const res = await fetch('/api/questions', {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${teacherToken}` }
+      headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
     });
     if (!res.ok) {
       throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not clear the board');
+    }
+  };
+
+  /**
+   * Casts or withdraws this device's vote.
+   *
+   * The count on screen is moved before the request goes out and corrected
+   * from the server's answer, because a student tapping a button on a phone
+   * on classroom wifi should not watch it do nothing for half a second. The
+   * server's number always wins: it is counting rows, this is guessing.
+   */
+  const toggleVote = async (id: string) => {
+    const voted = myVotes.includes(id);
+    const delta = voted ? -1 : 1;
+
+    setMyVotes(prev => (voted ? prev.filter(x => x !== id) : [...prev, id]));
+    setVoteCounts(prev => ({ ...prev, [id]: Math.max(0, (prev[id] ?? 0) + delta) }));
+
+    try {
+      const res = await fetch(`/api/questions/${id}/vote`, {
+        method: voted ? 'DELETE' : 'POST',
+        headers: withVoterHeaders()
+      });
+      if (!res.ok) throw new Error(`Vote failed (${res.status})`);
+      const data = await res.json();
+      setVoteCounts(prev => ({ ...prev, [id]: data.votes }));
+      setMyVotes(prev => {
+        const without = prev.filter(x => x !== id);
+        return data.voted ? [...without, id] : without;
+      });
+    } catch (err) {
+      // Put the button back where it was. A vote that did not reach the
+      // server must not stay lit, or the student believes it counted.
+      setMyVotes(prev => (voted ? [...prev.filter(x => x !== id), id] : prev.filter(x => x !== id)));
+      setVoteCounts(prev => ({ ...prev, [id]: Math.max(0, (prev[id] ?? 0) - delta) }));
+      console.warn('Could not register the vote:', err);
+    }
+  };
+
+  const answerPoll = async (optionIndex: number) => {
+    const poll = pollState.poll;
+    if (!poll) return;
+
+    const res = await fetch(`/api/polls/${poll.id}/vote`, {
+      method: 'POST',
+      headers: withVoterHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ optionIndex })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 409 ? 'This poll is closed' : 'Could not record the answer');
+    }
+    setPollState(await res.json());
+  };
+
+  const openPoll = async (question: string, options: string[], teacherToken: string) => {
+    const res = await fetch('/api/polls', {
+      method: 'POST',
+      headers: withRoomHeaders({ 'Content-Type': 'application/json', Authorization: `Bearer ${teacherToken}` }),
+      body: JSON.stringify({ question, options })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not open the poll');
+    }
+  };
+
+  const changePoll = async (
+    id: string,
+    fields: { status?: 'open' | 'closed'; showResults?: boolean },
+    teacherToken: string
+  ) => {
+    const res = await fetch(`/api/polls/${id}`, {
+      method: 'PATCH',
+      headers: withRoomHeaders({ 'Content-Type': 'application/json', Authorization: `Bearer ${teacherToken}` }),
+      body: JSON.stringify(fields)
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not update the poll');
+    }
+  };
+
+  const removePoll = async (id: string, teacherToken: string) => {
+    const res = await fetch(`/api/polls/${id}`, {
+      method: 'DELETE',
+      headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not remove the poll');
+    }
+  };
+
+  const postAnnouncement = async (topicNumber: string, text: string, teacherToken: string) => {
+    // The room token as well as the teacher token: the server reads the room
+    // off the token this device holds, so without it the notice is pinned to
+    // the main board instead of the class on screen.
+    const res = await fetch('/api/announcements', {
+      method: 'POST',
+      headers: withRoomHeaders({
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${teacherToken}`
+      }),
+      body: JSON.stringify({ topicNumber, text })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not post the notice');
+    }
+  };
+
+  const removeAnnouncement = async (id: string, teacherToken: string) => {
+    const res = await fetch(`/api/announcements/${id}`, {
+      method: 'DELETE',
+      headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'Teacher access has expired' : 'Could not remove the notice');
     }
   };
 
@@ -347,5 +534,5 @@ export function useQuestions() {
     setRoomJoins(count => count + 1);
   }, []);
 
-  return { questions: translatedQuestions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard };
+  return { questions: translatedQuestions, announcements: translatedAnnouncements, voteCounts, myVotes, toggleVote, pollState, answerPoll, openPoll, changePoll, removePoll, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard, postAnnouncement, removeAnnouncement };
 }

@@ -91,6 +91,7 @@ const TRANSLATIONS = {
     'stats.answered': 'Answered Questions',
     'stats.pending': 'Pending Questions',
     'stats.url': 'Server URL',
+    'stats.qr': 'Student QR',
     'quick.title': 'Quick Access',
     'quick.home': 'Home Page',
     'quick.student': 'Student Portal',
@@ -169,6 +170,7 @@ const TRANSLATIONS = {
     'stats.answered': 'Perguntas Respondidas',
     'stats.pending': 'Perguntas Pendentes',
     'stats.url': 'URL de Acesso do Servidor',
+    'stats.qr': 'QR do Aluno',
     'quick.title': 'Acesso Rápido',
     'quick.home': 'Página Inicial',
     'quick.student': 'Portal do Aluno',
@@ -247,6 +249,7 @@ const TRANSLATIONS = {
     'stats.answered': 'Preguntas Respondidas',
     'stats.pending': 'Preguntas Pendientes',
     'stats.url': 'URL de Acceso del Servidor',
+    'stats.qr': 'QR del Estudiante',
     'quick.title': 'Acceso Rápido',
     'quick.home': 'Página de Inicio',
     'quick.student': 'Portal del Estudiante',
@@ -325,6 +328,7 @@ const TRANSLATIONS = {
     'stats.answered': 'Beantwortete Fragen',
     'stats.pending': 'Offene Fragen',
     'stats.url': 'Server-URL',
+    'stats.qr': 'Schüler-QR',
     'quick.title': 'Schnellzugriff',
     'quick.home': 'Startseite',
     'quick.student': 'Schülerportal',
@@ -403,6 +407,7 @@ const TRANSLATIONS = {
     'stats.answered': '回答済みの質問',
     'stats.pending': '未回答の質問',
     'stats.url': 'サーバーURL',
+    'stats.qr': '生徒用QR',
     'quick.title': 'クイックアクセス',
     'quick.home': 'ホームページ',
     'quick.student': '生徒用ポータル',
@@ -481,6 +486,7 @@ const TRANSLATIONS = {
     'stats.answered': '已解答问题',
     'stats.pending': '待解答问题',
     'stats.url': '服务器地址',
+    'stats.qr': '学生二维码',
     'quick.title': '快速访问',
     'quick.home': '首页',
     'quick.student': '学生入口',
@@ -559,6 +565,7 @@ const TRANSLATIONS = {
     'stats.answered': '已解答問題',
     'stats.pending': '待解答問題',
     'stats.url': '伺服器位址',
+    'stats.qr': '學生 QR',
     'quick.title': '快速存取',
     'quick.home': '首頁',
     'quick.student': '學生入口',
@@ -1025,6 +1032,36 @@ function startStatsPolling(status) {
   const mainStatServerUrl = document.getElementById('mainStatServerUrl');
   const mainStatStoredQuestions = document.getElementById('mainStatStoredQuestions');
 
+  /**
+   * Draws the student join QR, or hides the row when there is nothing to draw.
+   *
+   * The image is built by the server and arrives as SVG: the panel has no QR
+   * encoder and must not fetch one, because the machine running a class is
+   * usually the one with no way out to the internet.
+   */
+  const renderJoinQr = async () => {
+    const row = document.getElementById('mainStatQrRow');
+    const holder = document.getElementById('mainStatQr');
+    const hint = document.getElementById('mainStatQrHint');
+    if (!row || !holder) return;
+
+    try {
+      const payload = await window.qaDashboard.roomQr(0);
+      const address = payload?.addresses?.[payload.selected ?? 0];
+      if (!payload?.svg || !address) {
+        row.style.display = 'none';
+        return;
+      }
+
+      // The server generated this SVG; it never carries anything a student typed.
+      holder.innerHTML = payload.svg;
+      if (hint) hint.textContent = address.url;
+      row.style.display = '';
+    } catch {
+      row.style.display = 'none';
+    }
+  };
+
   const updateStats = async () => {
     if (!isRunning) {
       if (mainStatDevices) mainStatDevices.textContent = '0';
@@ -1039,6 +1076,10 @@ function startStatsPolling(status) {
     if (!baseUrl) return;
 
     if (mainStatServerUrl) mainStatServerUrl.textContent = baseUrl;
+
+    // The QR is asked for once per refresh cycle, and a failure is silent: it
+    // is a convenience beside the URL, and the URL is still right there.
+    void renderJoinQr();
 
     try {
       const response = await fetch(`${baseUrl}/api/stats`);

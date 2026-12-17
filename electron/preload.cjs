@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('qaDashboard', {
   browseDirectory: current => ipcRenderer.invoke('service:browse-directory', current),
   downloadLog: options => ipcRenderer.invoke('service:download-log', options),
   downloadPdf: options => ipcRenderer.invoke('service:download-pdf', options),
+  roomQr: index => ipcRenderer.invoke('service:room-qr', index),
   onState: callback => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('service:state', listener);

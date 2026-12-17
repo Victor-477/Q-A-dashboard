@@ -1,5 +1,27 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
 @import "tailwindcss";
+
+/*
+ * Inter, from this machine.
+ *
+ * It used to come from fonts.googleapis.com, which meant every student
+ * device announced itself to Google on every page load -- for a board whose
+ * whole premise is that nothing leaves the room unless somebody turns it on.
+ * It also meant that a classroom with no internet, which is the classroom
+ * this is built for, fell back to whatever the device had.
+ *
+ * One variable file covers every weight the interface uses, so this is one
+ * request to the same server that served the page, and the same font
+ * whether the room is online or not.
+ *
+ * SIL Open Font License 1.1 -- see fonts/Inter-LICENSE.txt, shipped beside it.
+ */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/InterVariable.woff2") format("woff2");
+}
 
 @custom-variant dark (&:where(.dark, .dark *));
 

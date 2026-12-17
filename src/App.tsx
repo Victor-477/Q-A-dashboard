@@ -1,6 +1,8 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import { StudentView } from './components/StudentView';
 import { TeacherView } from './components/TeacherView';
+import { AnnouncementBoard } from './components/AnnouncementBoard';
+import { PollCard } from './components/PollCard';
 import { RoomSelector } from './components/RoomSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { ThemeToggle } from './components/ThemeToggle';
@@ -53,7 +55,7 @@ export default function App() {
   const [teacherPassword, setTeacherPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const { questions, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard } = useQuestions();
+  const { questions, announcements, voteCounts, myVotes, toggleVote, pollState, answerPoll, openPoll, changePoll, removePoll, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard, postAnnouncement, removeAnnouncement } = useQuestions();
   const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
   // Which room the stored token belongs to, so the teacher's header can name it
   // after a reload without asking the server again.
@@ -130,6 +132,62 @@ export default function App() {
       setIsJoiningRoom(false);
     }
   };
+
+  /**
+   * Joins the room named in the address bar, once.
+   *
+   * This is what makes the teacher's QR code worth scanning: it carries
+   * ?code=, so a phone lands in the right class instead of on a code prompt
+   * the student then has to be told how to fill in.
+   *
+   * The code is stripped from the address afterwards. It is the same secret
+   * the teacher just projected, so this is not hiding it from the student --
+   * it keeps it out of the browser history, out of a shared screenshot, and
+   * out of the referrer of anything the page loads later.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code')?.trim();
+    if (!code) return;
+
+    let cancelled = false;
+
+    const clearFromAddress = () => {
+      params.delete('code');
+      const query = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + (query ? `?${query}` : '') + window.location.hash
+      );
+    };
+
+    void (async () => {
+      try {
+        const room = await joinRoom(code);
+        if (cancelled) return;
+        if (room) {
+          setRoomTokenState(getRoomToken());
+          setJoinedRoom(room);
+          notifyRoomJoined();
+        } else {
+          // A stale QR from a rotated code: fall through to the normal prompt
+          // rather than leaving the student staring at nothing.
+          setRoomError(t('room.errorInvalid'));
+        }
+      } catch {
+        if (!cancelled) setRoomError(t('room.errorNetwork'));
+      } finally {
+        if (!cancelled) clearFromAddress();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // Runs once: the address bar is read at load, and cleared right after.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleStudentIdentification = (e: FormEvent) => {
     e.preventDefault();
@@ -222,6 +280,66 @@ export default function App() {
       throw err;
     }
   };
+
+  const handlePostAnnouncement = async (topicNumber: string, text: string) => {
+    if (!teacherSession?.token) {
+      throw new Error('Teacher is not authenticated');
+    }
+
+    try {
+      await postAnnouncement(topicNumber, text, teacherSession.token);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Teacher access has expired') {
+        window.localStorage.removeItem(TEACHER_SESSION_KEY);
+        setTeacherSession(null);
+      }
+      throw err;
+    }
+  };
+
+  const handleRemoveAnnouncement = async (id: string) => {
+    if (!teacherSession?.token) {
+      throw new Error('Teacher is not authenticated');
+    }
+
+    try {
+      await removeAnnouncement(id, teacherSession.token);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Teacher access has expired') {
+        window.localStorage.removeItem(TEACHER_SESSION_KEY);
+        setTeacherSession(null);
+      }
+      throw err;
+    }
+  };
+
+  /**
+   * Teacher actions all fail the same way -- an expired session -- so they all
+   * clear it the same way, which puts the login screen back instead of leaving
+   * buttons that quietly do nothing.
+   */
+  const asTeacher = async <T,>(action: (token: string) => Promise<T>): Promise<T> => {
+    if (!teacherSession?.token) {
+      throw new Error('Teacher is not authenticated');
+    }
+    try {
+      return await action(teacherSession.token);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Teacher access has expired') {
+        window.localStorage.removeItem(TEACHER_SESSION_KEY);
+        setTeacherSession(null);
+      }
+      throw err;
+    }
+  };
+
+  const handleOpenPoll = (question: string, options: string[]) =>
+    asTeacher(token => openPoll(question, options, token));
+
+  const handleChangePoll = (id: string, fields: { status?: 'open' | 'closed'; showResults?: boolean }) =>
+    asTeacher(token => changePoll(id, fields, token));
+
+  const handleRemovePoll = (id: string) => asTeacher(token => removePoll(id, token));
 
   const handleClearBoard = async () => {
     if (!teacherSession?.token) {
@@ -388,10 +506,41 @@ export default function App() {
                 </AccessPanel>
               )}
 
+              {/* Above both boards, full width, before anything else on the
+                  page. A correction that has to be scrolled to is a correction
+                  the class asks about anyway. */}
+              {/* The composer and the withdraw buttons hang on the teacher
+                  route, not on a stored teacher session: a teacher who opens
+                  the student page on the projector is looking at what the
+                  class sees, and those buttons do not belong on that screen. */}
+              {!needsRoomCode && (isStudentIdentified || isTeacherAuthenticated) && (
+                <AnnouncementBoard
+                  announcements={announcements}
+                  teacherToken={isTeacherAuthenticated ? teacherSession?.token : undefined}
+                  onPost={handlePostAnnouncement}
+                  onRemove={handleRemoveAnnouncement}
+                />
+              )}
+
+              {!needsRoomCode && (isStudentIdentified || isTeacherAuthenticated) && (
+                <PollCard
+                  state={pollState}
+                  teacherToken={isTeacherAuthenticated ? teacherSession?.token : undefined}
+                  onAnswer={answerPoll}
+                  onOpen={handleOpenPoll}
+                  onChange={handleChangePoll}
+                  onRemove={handleRemovePoll}
+                />
+              )}
+
               {!needsRoomCode && role === 'student' && isStudentIdentified && (
                 <StudentView
                   questions={questions}
+                  roomName={room?.name || joinedRoom?.name}
                   studentName={studentName}
+                  voteCounts={voteCounts}
+                  myVotes={myVotes}
+                  onToggleVote={toggleVote}
                   onSubmitQuestion={submitQuestion}
                   onChangeStudentName={() => {
                     window.localStorage.removeItem(STUDENT_NAME_KEY);
@@ -459,6 +608,7 @@ export default function App() {
                       onSwitch={handleRoomSwitch}
                     />
                   ) : null}
+                  voteCounts={voteCounts}
                   onSubmitAnswer={handleSubmitAnswer}
                   onEditAnswer={handleEditAnswer}
                   onClearBoard={handleClearBoard}

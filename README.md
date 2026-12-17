@@ -17,11 +17,15 @@ The teacher route requires a password. The student route asks for the student's 
 
 ## Screens
 
-| Student | Teacher | Class code |
-| :--- | :--- | :--- |
-| ![Student view](docs/images/v1.2-student.png) | ![Teacher view](docs/images/v1.2-teacher.png) | ![Class code screen](docs/images/v1.2-room-code.png) |
+| Teacher | Student |
+| :--- | :--- |
+| ![Teacher view](docs/images/v1.3-teacher.png) | ![Student view](docs/images/v1.3-student.png) |
 
-The class-code screen appears when the board asks for a code — because
+| Sorted by most asked | The board, grouped | Report for a period |
+| :--- | :--- | :--- |
+| ![Questions sorted by votes](docs/images/v1.3-votes.png) | ![Summary of the board](docs/images/v1.3-summary.png) | ![Period report dialog](docs/images/v1.3-report.png) |
+
+The [class-code screen](docs/images/v1.2-room-code.png) appears when the board asks for a code — because
 `QA_ROOM_CODE` is set on the main board, or because the student is joining a
 classroom the teacher opened; see [Classrooms](#classrooms).
 
@@ -31,7 +35,8 @@ changeable from the globe in the header.
 
 For how these screens changed since the first version, with the older
 screenshots side by side, see
-[docs/whats-new-v1.2.md](docs/whats-new-v1.2.md).
+[docs/whats-new-v1.2.md](docs/whats-new-v1.2.md). What v1.3 added is in
+[docs/release-v1.3.md](docs/release-v1.3.md).
 
 ## Data Persistence
 
@@ -150,6 +155,19 @@ QA_TRANSLATE_URL="http://libretranslate.local:5000"
 QA_TRANSLATE_API_KEY=""     # only if your instance requires one
 ```
 
+[MyMemory](https://mymemory.translated.net/) is understood too, for a school
+that cannot run a container. It is recognised by its address alone:
+
+```bash
+QA_TRANSLATE_URL="https://api.mymemory.translated.net"
+QA_TRANSLATE_EMAIL=""       # the operator's address; multiplies the free allowance by ten
+QA_TRANSLATE_SOURCE="pt"    # MyMemory has no auto-detect; this is the language questions are in
+```
+
+It is a public service, so the text of the questions does leave the machine —
+which is why, like everything else here, it stays off until you set the
+variable.
+
 With nothing configured, questions and answers are shown exactly as written.
 When a provider is set, the server translates once per distinct string and
 caches the result for the whole room.
@@ -239,6 +257,79 @@ A classroom opened from the picker always carries a code.
 The code is compared in constant time against a commitment derived from runtime
 state, so neither the comparison nor the decision is a plain string match
 sitting in the shipped bundle.
+
+## During The Lesson
+
+Three things that happen while the class is in the room, all of them per
+classroom and all of them in the live stream — nobody reloads anything.
+
+### Getting the class in
+
+Reading a ten-character code aloud to thirty teenagers takes longer than it
+sounds, and every mistyped character comes back as a hand in the air.
+**Tools -> QR code** puts the room's join link on screen, large enough to read
+from the back; the link carries the code, so a student who scans it is on the
+board without typing.
+
+A Windows laptop has Hyper-V, WSL and VirtualBox adapters sitting on private
+addresses that look exactly like the real Wi-Fi one, so the dialog ranks by what
+each adapter calls itself, shows the one it believes in, and lets the teacher
+step through the others — with a warning on the ones that look virtual.
+
+### Notices
+
+Some things are not an answer to a question: the typo on slide 12, the exercise
+to skip, the room change. A notice sits above the board for everyone,
+optionally tied to a topic, and comes down when it stops being true.
+
+### "I have the same question", and polls
+
+A student can say they have the same question instead of asking it again, and
+the teacher can sort the board by **Most asked**. One vote per device, kept
+against a random identifier the device makes for itself and hashed with the
+room before it is stored — the same device in two classes is two different
+voters, and the stored value says nothing about who anybody is.
+
+The teacher can also ask the class a question with two to six answers, watch the
+tally while students see only that they answered, and release the results when
+it helps rather than automatically.
+
+## Reading The Board Back
+
+### Topics and summary
+
+A panel above the board shows each topic with how many questions it drew, how
+many are still unanswered, how many votes they carry and how many students were
+involved — with topic numbers sorted the way a human reads them (`1.5` before
+`1.22.1`, `2` before `10`). The same table is in the exported PDF.
+
+**Build summary** turns the board into a handful of groups by what was actually
+asked. The grouping is word overlap computed on this machine: no model, no
+network, no key, and every question listed under its group so a grouping that
+guessed wrong costs a glance.
+
+Optionally, a provider can write that grouping up in prose:
+
+```bash
+QA_SUMMARY_URL="http://127.0.0.1:11434/v1/chat/completions"
+QA_SUMMARY_API_KEY=""                 # if it wants one
+QA_SUMMARY_MODEL="gpt-4o-mini"        # default
+QA_SUMMARY_TIMEOUT_MS=20000           # then the grouping is used alone
+```
+
+It speaks OpenAI's chat-completions shape, which Ollama, llama.cpp, vLLM and LM
+Studio all understand, so this can point at a model on the same machine and
+nothing leaves the building. Student names are never sent. If it is slow, down,
+or says nothing useful, the grouping appears with a line explaining why — never
+an error.
+
+### A report for a whole term
+
+**Tools -> Report for a period** answers what the ordinary export cannot: what
+this class asked in March, which topics kept coming back, how much was ever
+answered. It reads past the archive line, which is what clearing the board was
+designed to make possible. Two dates, both optional; PDF and Excel from the same
+scope, the spreadsheet in three sheets.
 
 ## Protected Builds
 

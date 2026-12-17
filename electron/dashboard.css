@@ -2,6 +2,25 @@
    Q&A Dashboard — Premium Design System
    ═══════════════════════════════════════════════════════════════ */
 
+/*
+ * Inter, from the file beside this one.
+ *
+ * The panel used to pull it from fonts.googleapis.com, so a desktop app
+ * that otherwise never touches the internet made a request to Google every
+ * time a teacher opened it -- and showed a different font on the laptop
+ * carried into a classroom with no signal. One variable file, packaged with
+ * the app, covers every weight used here.
+ *
+ * SIL Open Font License 1.1 -- see ../public/fonts/Inter-LICENSE.txt.
+ */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../public/fonts/InterVariable.woff2") format("woff2");
+}
+
 /* ── Custom Properties ──────────────────────────────────────── */
 :root {
   /* Backgrounds */
@@ -1113,4 +1132,31 @@ input:checked + .slider:before {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* The join QR in the dashboard. White stays white in dark mode on purpose:
+   a scanner needs the light modules light, and an inverted code does not
+   read on most phones. */
+.qr-holder {
+  margin-top: 10px;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 10px;
+  width: 200px;
+  max-width: 100%;
+}
+
+.qr-holder svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.qr-hint {
+  display: block;
+  margin-top: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  opacity: 0.75;
+  word-break: break-all;
 }

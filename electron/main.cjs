@@ -393,6 +393,18 @@ ipcMain.handle('service:download-log', async (_event, options = {}) => {
     throw error;
   }
 });
+/**
+ * The student join QR, fetched on the renderer's behalf.
+ *
+ * It goes through here rather than straight from the panel page because the
+ * export token is this process's credential and the renderer never sees it --
+ * the same reason the PDF download is an IPC call.
+ */
+ipcMain.handle('service:room-qr', async (_event, index = 0) => {
+  const buffer = await fetchLocal(`/api/room/qr?i=${Number(index) || 0}`);
+  return JSON.parse(buffer.toString('utf8'));
+});
+
 ipcMain.handle('service:download-pdf', async (_event, options = {}) => {
   if (!serviceState.port || serviceState.status !== 'running') {
     throw new Error('Server is not running');

@@ -4,9 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Q&A Dashboard Control</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./dashboard.css" />
   </head>
   <body>
@@ -173,6 +170,13 @@
               <div class="main-stat-item main-stat-full">
                 <span data-t="stats.url">Server URL</span>
                 <strong id="mainStatServerUrl">-</strong>
+              </div>
+              <!-- The join QR, beside the URL it encodes: a class scans it instead of
+                   typing an address and a code off the projector. -->
+              <div class="main-stat-item main-stat-full" id="mainStatQrRow" style="display: none;">
+                <span data-t="stats.qr">Student QR</span>
+                <div id="mainStatQr" class="qr-holder"></div>
+                <small id="mainStatQrHint" class="qr-hint"></small>
               </div>
             </div>
           </section>

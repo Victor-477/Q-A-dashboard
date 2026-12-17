@@ -10,7 +10,7 @@
 services:
   qa-board:
     build: .
-    image: qa-board:1.2.3
+    image: qa-board:1.3.0
     ports:
       - "8080:8080"
     environment:

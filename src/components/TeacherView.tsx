@@ -1,6 +1,12 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Question } from '../types';
-import { CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet, Wrench, ChevronDown } from 'lucide-react';
+import { ArrowBigUp, CalendarRange, CheckCircle, Pencil, Reply, UserRound, History, Eraser, FileText, Sheet, Wrench, ChevronDown, QrCode } from 'lucide-react';
+import { RoomQrDialog } from './RoomQrDialog';
+import { VoteCount } from './VoteButton';
+import { TopicInsights } from './TopicInsights';
+import { SummaryPanel } from './SummaryPanel';
+import { PeriodReportDialog } from './PeriodReportDialog';
+import { withRoomHeaders } from '../lib/room';
 import { useI18n } from '../i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -11,23 +17,32 @@ interface TeacherViewProps {
   teacherToken?: string;
   /** The room picker, rendered beside the filter. */
   roomSelector?: React.ReactNode;
+  /** Vote count per question id, for the badge and the "most asked" order. */
+  voteCounts: Record<string, number>;
   onSubmitAnswer: (id: string, answer: string) => Promise<void>;
   onEditAnswer: (id: string, answer: string) => Promise<void>;
   onClearBoard: () => Promise<void>;
 }
 
-export function TeacherView({ questions, teacherName, teacherToken, roomSelector, onSubmitAnswer, onEditAnswer, onClearBoard }: TeacherViewProps) {
+export function TeacherView({ questions, teacherName, teacherToken, roomSelector, voteCounts, onSubmitAnswer, onEditAnswer, onClearBoard }: TeacherViewProps) {
   const { t, formatDate } = useI18n();
   const [answeringId, setAnsweringId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [answerText, setAnswerText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [filter, setFilter] = useState<'pending' | 'answered' | 'all'>('pending');
+  // Newest first is the default and stays the default: it is what a teacher
+  // following a lesson expects. Most-voted is a second way of looking at the
+  // same board, for the moment a teacher has five minutes left and has to
+  // pick which question to answer.
+  const [byVotes, setByVotes] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [showPrevious, setShowPrevious] = useState<Record<string, boolean>>({});
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
 
   // Clicking anywhere else closes the menu, so it never sits open over the
@@ -59,8 +74,16 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
     } else if (filter === 'answered') {
       result = result.filter(q => q.answer);
     }
+    if (byVotes) {
+      // Ties keep the order they already had, which is newest first, so an
+      // unvoted board does not shuffle itself when the button is pressed.
+      result = result
+        .map((q, index) => ({ q, index }))
+        .sort((a, b) => ((voteCounts[b.q.id] ?? 0) - (voteCounts[a.q.id] ?? 0)) || (a.index - b.index))
+        .map((entry) => entry.q);
+    }
     return result;
-  }, [questions, filter]);
+  }, [questions, filter, byVotes, voteCounts]);
 
   const handleAnswerSubmit = async (id: string) => {
     if (!answerText.trim()) return;
@@ -134,8 +157,10 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
     setExporting(kind);
     try {
       const path = kind === 'pdf' ? '/api/questions/export/pdf' : '/api/questions/export';
+      // With the room token, or the export is of the main board rather than
+      // the class whose questions are on screen.
       const res = await fetch(`${path}${includeArchived ? '?all=1' : ''}`, {
-        headers: { Authorization: `Bearer ${teacherToken}` }
+        headers: withRoomHeaders({ Authorization: `Bearer ${teacherToken}` })
       });
       if (!res.ok) {
         throw new Error(res.status === 401 ? 'Teacher access has expired' : `Export failed (${res.status})`);
@@ -208,6 +233,16 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
               >
                 {teacherToken && (
                   <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setToolsOpen(false); setQrOpen(true); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      {t('qr.menu')}
+                    </button>
+                    <div className="my-1.5 border-t border-gray-200 dark:border-gray-700" />
                     <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
                       {t('teacher.exportSection')}
                     </p>
@@ -240,6 +275,15 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
                       <Sheet className="h-4 w-4" />
                       {exporting === 'xlsx' ? t('teacher.exporting') : t('teacher.exportXls')}
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setToolsOpen(false); setReportOpen(true); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-600 dark:text-gray-300 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100"
+                    >
+                      <CalendarRange className="h-4 w-4" />
+                      {t('report.menu')}
+                    </button>
                     <div className="my-1.5 border-t border-gray-200 dark:border-gray-700" />
                   </>
                 )}
@@ -261,6 +305,20 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setByVotes(v => !v)}
+            aria-pressed={byVotes}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+              byVotes
+                ? 'border-indigo-300 dark:border-indigo-600 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-200'
+                : 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:border-indigo-300'
+            }`}
+          >
+            <ArrowBigUp className={`h-4 w-4 ${byVotes ? 'fill-current' : ''}`} />
+            {t('teacher.sortByVotes')}
+          </button>
+
           <div className="flex bg-gray-100 dark:bg-gray-700 p-1 rounded-lg">
           {(['pending', 'answered', 'all'] as const).map((f) => (
             <button
@@ -278,6 +336,16 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
           </div>
         </div>
       </div>
+
+      {teacherToken && (
+        <TopicInsights
+          teacherToken={teacherToken}
+          revision={`${questions.length}:${questions.filter(q => q.answer).length}`}
+          includeArchived={includeArchived}
+        />
+      )}
+
+      {teacherToken && <SummaryPanel teacherToken={teacherToken} includeArchived={includeArchived} />}
 
       <div className="space-y-6">
         <AnimatePresence mode="popLayout">
@@ -311,6 +379,7 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
                     </span>
                     <span className="text-xs font-medium text-gray-500 dark:text-gray-400">{t('teacher.studentLabel')} {question.studentName}</span>
                     <span className="text-xs text-gray-400 dark:text-gray-500">{formatDate(question.createdAt)}</span>
+                    <VoteCount votes={voteCounts[question.id] ?? 0} />
                   </div>
                   {!question.answer && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
@@ -451,6 +520,14 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
           )}
         </AnimatePresence>
       </div>
+
+      {qrOpen && teacherToken && (
+        <RoomQrDialog teacherToken={teacherToken} onClose={() => setQrOpen(false)} />
+      )}
+
+      {reportOpen && teacherToken && (
+        <PeriodReportDialog teacherToken={teacherToken} onClose={() => setReportOpen(false)} />
+      )}
     </div>
   );
 }

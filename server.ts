@@ -8,6 +8,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import * as XLSX from "xlsx";
 import PDFDocument from "pdfkit";
 import {
+  Announcement,
+  Poll,
   Question,
   Room,
   TeacherSession,
@@ -16,18 +18,39 @@ import {
   DEFAULT_ROOM_ID,
   findRoomById,
   codeIsTaken,
+  castPollVote,
+  closeOpenPolls,
   countStoredQuestions,
+  countVotes,
+  currentPoll,
+  deletePoll,
+  deleteAnnouncement,
   deleteSession,
+  deleteVote,
+  deleteVotesForRoom,
   findSession,
   initDatabase,
+  findPoll,
+  insertAnnouncement,
+  insertSummary,
+  insertPoll,
   insertQuestion,
   insertSession,
+  insertVote,
   insertRoom,
+  latestSummary,
+  listAnnouncements,
   listRooms,
   loadActiveQuestions,
   loadAllActiveQuestions,
   loadAllQuestions,
+  pollTally,
+  pollVoteOf,
+  trimSummaries,
+  updatePoll,
   updateRoom,
+  voteCounts,
+  votesByVoter,
   purgeExpiredSessions,
   closeDatabase,
   readSetting,
@@ -36,6 +59,9 @@ import {
 } from "./db";
 import { ensureCertificate, getLanAddresses, isTlsEnabled } from "./tls";
 import { isCloudMode, platformName, warnAboutCloudConfiguration } from "./cloud";
+import { studentAddresses, renderQrSvg } from "./qr";
+import { buildInsights } from "./insights";
+import { addProviderNarrative, buildLocalSummary, summaryProviderConfigured, summaryProviderHost } from "./summary";
 import { getRoomToken, isRoomCodeRequired, issueRoomToken, openRoom, rateLimit, readRoomToken, requireRoom, resolveRoomByCode, roomOf, summarizeLedgerQuota } from "./access";
 import { isTranslationEnabled, translateBatch, translationProviderHost, translationProviderStatus } from "./translate";
 
@@ -201,6 +227,13 @@ async function startServer() {
   const preferredPort = getPreferredPort(process.env.PORT);
   const HOST = process.env.HOST ?? "0.0.0.0";
 
+  // What the listener actually bound to. The QR routes read these rather than
+  // the port that was asked for: routes are registered before listen() runs,
+  // and on a LAN the fallback may land on a different port -- a QR built from
+  // the wrong port is a QR that never loads.
+  let boundPort = preferredPort;
+  let boundSecure = false;
+
   // Restore the board before accepting connections, so the first SSE client
   // already receives the questions from before the restart.
   const databaseFile = initDatabase();
@@ -248,6 +281,15 @@ async function startServer() {
     console.log(`[server] Translation sources: ${sources}`);
   } else {
     console.log("[server] Translation: disabled (set QA_TRANSLATE_URL to enable).");
+  }
+
+  // Said out loud at startup for the same reason translation is: if any of a
+  // class's words are going to leave this machine, the person starting the
+  // server should read where to, before the lesson rather than after.
+  if (summaryProviderConfigured()) {
+    console.log(`[server] Summary provider: ${summaryProviderHost() ?? "configured"} (grouping stays local).`);
+  } else {
+    console.log("[server] Summary: local grouping only (set QA_SUMMARY_URL to add an AI write-up).");
   }
 
   const cloud = isCloudMode();
@@ -425,6 +467,12 @@ async function startServer() {
       notifyRoom(updated.id, "room_code_rotated", { id: updated.id });
     }
 
+    // A renamed room tells its devices at once, so the title a student is
+    // looking at is never the one it used to have.
+    if (name !== undefined && name !== existing.name) {
+      notifyRoom(updated.id, "room_info", { id: updated.id, name: updated.name });
+    }
+
     res.json(roomSummary(updated));
   });
 
@@ -456,6 +504,58 @@ async function startServer() {
     res.json({ id: room.id, archivedQuestions });
   });
 
+  /**
+   * The link and QR a teacher shows the class.
+   *
+   * The image comes back inside this JSON rather than from an <img src> of its
+   * own, because an <img> cannot carry an Authorization header: a separate image
+   * route would need its own way in, and the room code is in the URL being
+   * encoded. One authenticated request keeps it to the credential that already
+   * exists.
+   *
+   * The panel is allowed in with its export token for the same reason it is
+   * allowed to export: it is the process that started this server.
+   */
+  app.get("/api/room/qr", async (req, res) => {
+    if (!getTeacherSession(req) && !isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const addresses = studentAddresses({
+      cloud,
+      forwardedProto: req.get("x-forwarded-proto") ?? undefined,
+      host: req.get("host") ?? undefined,
+      port: boundPort,
+      secure: boundSecure,
+      code: room.code
+    });
+
+    const asked = Number(req.query.i);
+    const selected =
+      Number.isInteger(asked) && asked >= 0 && asked < addresses.length ? asked : 0;
+
+    try {
+      const svg = await renderQrSvg(addresses[selected].url);
+      res.json({
+        room: { id: room.id, name: room.name },
+        code: room.code,
+        addresses,
+        selected,
+        svg
+      });
+    } catch (error) {
+      console.error("Failed to render the room QR code:", error);
+      res.status(500).json({ error: "Failed to render the QR code" });
+    }
+  });
+
   // Subscribe to real-time events via SSE
   app.get("/api/events", requireRoom, (req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
@@ -475,6 +575,41 @@ async function startServer() {
 
     // Send initial active questions immediately
     res.write(`event: init\ndata: ${JSON.stringify(boardOf(room.id))}\n\n`);
+
+    // Which class this is, named by the server rather than by whatever the
+    // device remembered when it joined. A student who can see the title knows
+    // they are in the right class, and a room the teacher renames mid-lesson
+    // corrects itself on every device without a reload. The code is left out
+    // deliberately: the device already typed it, and echoing it back over a
+    // stream would put it somewhere it does not need to be.
+    res.write(
+      `event: room_info\ndata: ${JSON.stringify({ id: room.id, name: room.name })}\n\n`
+    );
+
+    // Any notice the teacher has pinned, in full. A student who joins ten
+    // minutes late gets the correction the rest of the class already saw --
+    // which is the whole point of storing notices instead of broadcasting
+    // them once. Every later change resends the whole list under this same
+    // event, so a reconnect and an edit take the identical code path and
+    // there is no delta to merge wrongly.
+    res.write(
+      `event: announcements\ndata: ${JSON.stringify(listAnnouncements(room.id))}\n\n`
+    );
+
+    // Vote counts, plus which of them are this device's own. EventSource
+    // cannot set a header, so the voter id rides in the query string next to
+    // the room token -- it is an opaque random string, not a secret, and
+    // without it the device would redraw its own votes as unvoted on reload.
+    res.write(
+      `event: votes\ndata: ${JSON.stringify(voteSnapshot(room, voterKey(room, req)))}\n\n`
+    );
+
+    // The room's poll, if it has one, with this device's own answer. Every
+    // later change resends the whole thing under the same event -- minus the
+    // answer, which is nobody else's business.
+    res.write(
+      `event: poll\ndata: ${JSON.stringify(pollSnapshot(room, voterKey(room, req)))}\n\n`
+    );
 
     req.on("close", () => {
       set.delete(res);
@@ -789,6 +924,10 @@ async function startServer() {
     let archived: number;
     try {
       archived = archiveActiveQuestions(room.id);
+      // A vote said "answer this one today". Once the board is cleared the
+      // question is no longer today's, so the votes go with it rather than
+      // greeting the next class as a number nobody cast.
+      deleteVotesForRoom(room.id);
     } catch (error) {
       console.error("Failed to archive questions:", error);
       res.status(500).json({ error: "Failed to clear the board" });
@@ -835,6 +974,815 @@ async function startServer() {
       questions: includeArchived ? loadAllQuestions(room.id) : boardOf(room.id)
     };
   };
+
+  // --------------------------------------------------------------------- votes
+
+  /**
+   * The identity a vote is counted against: this device, inside this room.
+   *
+   * A board has no accounts, so "one vote per student" can only ever mean one
+   * vote per device. The device makes up an id once and keeps it; the server
+   * never issues one, because issuing one would be a second thing to expire
+   * and get wrong. A student who clears their browser storage can vote again
+   * -- that is the honest limit of a board anyone can join by typing a code,
+   * and the alternative is making students log in.
+   *
+   * Stored hashed, with the room mixed in, for two reasons: the raw id never
+   * reaches the database, and the same device in two rooms is two unrelated
+   * rows, so nothing here can line a student's votes up across their classes.
+   */
+  const voterKey = (room: Room, req: express.Request): string | null => {
+    const header = req.header("x-voter-id");
+    const raw = (typeof header === "string" ? header : String(req.query.voter ?? "")).trim();
+    if (raw.length < 8 || raw.length > 100) {
+      return null;
+    }
+    return createHash("sha256").update(room.id).update("\0").update(raw).digest("hex");
+  };
+
+  /** Everything a device needs to draw the vote counts and its own votes. */
+  const voteSnapshot = (room: Room, voter: string | null) => ({
+    counts: voteCounts(room.id),
+    mine: voter ? votesByVoter(room.id, voter) : []
+  });
+
+  app.post("/api/questions/:id/vote", requireRoom, (req, res) => {
+    const room = roomOf(req);
+    const voter = voterKey(room, req);
+    if (!voter) {
+      res.status(400).json({ error: "A voter id is required" });
+      return;
+    }
+
+    // The question has to be on this room's board. Looking it up by id alone
+    // would let a device holding one room's token vote in another.
+    const question = boardOf(room.id).find((q) => q.id === req.params.id);
+    if (!question) {
+      res.status(404).json({ error: "Question not found" });
+      return;
+    }
+
+    try {
+      insertVote(question.id, voter, new Date().toISOString());
+    } catch (error) {
+      console.error("Failed to record vote:", error);
+      res.status(500).json({ error: "Failed to record the vote" });
+      return;
+    }
+
+    // Already voted is not an error: a double tap on a phone is the ordinary
+    // case. Either way the answer is the count, so the device ends up showing
+    // the truth rather than its own guess.
+    const votes = countVotes(question.id);
+    notifyRoom(room.id, "question_voted", { id: question.id, votes });
+    res.json({ id: question.id, votes, voted: true });
+  });
+
+  app.delete("/api/questions/:id/vote", requireRoom, (req, res) => {
+    const room = roomOf(req);
+    const voter = voterKey(room, req);
+    if (!voter) {
+      res.status(400).json({ error: "A voter id is required" });
+      return;
+    }
+
+    const question = boardOf(room.id).find((q) => q.id === req.params.id);
+    if (!question) {
+      res.status(404).json({ error: "Question not found" });
+      return;
+    }
+
+    try {
+      deleteVote(question.id, voter);
+    } catch (error) {
+      console.error("Failed to withdraw vote:", error);
+      res.status(500).json({ error: "Failed to withdraw the vote" });
+      return;
+    }
+
+    const votes = countVotes(question.id);
+    notifyRoom(room.id, "question_voted", { id: question.id, votes });
+    res.json({ id: question.id, votes, voted: false });
+  });
+
+  // --------------------------------------------------------------------- polls
+
+  /**
+   * What a device should draw for the room's poll.
+   *
+   * The tally is held back until the teacher releases it. A class that can
+   * watch the bars move answers the bars, not the question, and the teacher
+   * loses the one thing the poll was for -- finding out what the room
+   * actually thinks. Students still see how many have answered, because
+   * "are we waiting for you?" is not a hint.
+   *
+   * `mine` is only included when the caller is identified, so the broadcast
+   * sent to a whole room carries nobody's answer. A client that receives a
+   * payload without the key keeps the answer it already knows is its own.
+   */
+  const pollSnapshot = (room: Room, voter: string | null) => {
+    const poll = currentPoll(room.id);
+    if (!poll) {
+      return { poll: null, counts: null, total: 0, ...(voter ? { mine: null } : {}) };
+    }
+
+    const counts = pollTally(poll.id, poll.options.length);
+    const total = counts.reduce((sum, n) => sum + n, 0);
+
+    return {
+      poll,
+      counts: poll.showResults ? counts : null,
+      total,
+      ...(voter ? { mine: pollVoteOf(poll.id, voter) } : {})
+    };
+  };
+
+  const broadcastPoll = (room: Room) => {
+    notifyRoom(room.id, "poll", pollSnapshot(room, null));
+  };
+
+  app.get("/api/polls", requireRoom, (req, res) => {
+    const room = roomOf(req);
+    res.json(pollSnapshot(room, voterKey(room, req)));
+  });
+
+  /**
+   * The tally, for the teacher, whether or not the class may see it.
+   *
+   * A teacher deciding when to close a poll has to know how it is going, and
+   * the stream is shared with the students, so this is a request of its own
+   * behind the teacher session rather than an event everyone receives.
+   */
+  app.get("/api/polls/:id/results", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const poll = findPoll(room.id, req.params.id);
+    if (!poll) {
+      res.status(404).json({ error: "Poll not found" });
+      return;
+    }
+
+    const counts = pollTally(poll.id, poll.options.length);
+    res.json({ id: poll.id, counts, total: counts.reduce((sum, n) => sum + n, 0) });
+  });
+
+  app.post("/api/polls", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const question = typeof req.body.question === "string" ? req.body.question.trim() : "";
+    const options = Array.isArray(req.body.options)
+      ? req.body.options.map((value: unknown) => (typeof value === "string" ? value.trim() : "")).filter(Boolean)
+      : [];
+
+    // Two is the fewest that is a question rather than a statement, and six
+    // is as many as fit on a phone before a student has to scroll to see the
+    // choice they were about to pick.
+    if (!question || question.length > 300 || options.length < 2 || options.length > 6) {
+      res.status(400).json({ error: "A poll needs a question and two to six options" });
+      return;
+    }
+    if (options.some((option: string) => option.length > 120)) {
+      res.status(400).json({ error: "An option is too long" });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const poll: Poll = {
+      id: randomUUID(),
+      roomId: room.id,
+      question,
+      options,
+      status: "open",
+      showResults: false,
+      createdAt: now
+    };
+
+    try {
+      // Opening a poll closes whatever was open. One poll at a time is what a
+      // class is; leaving the old one open would mean two live questions and
+      // a tally the teacher has to work out which of them belongs to.
+      closeOpenPolls(room.id, now);
+      insertPoll(poll);
+    } catch (error) {
+      console.error("Failed to open poll:", error);
+      res.status(500).json({ error: "Failed to open the poll" });
+      return;
+    }
+
+    broadcastPoll(room);
+    res.status(201).json(poll);
+  });
+
+  app.patch("/api/polls/:id", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const fields: { status?: "open" | "closed"; showResults?: boolean; closedAt?: string | null } = {};
+    if (req.body.status === "closed" || req.body.status === "open") {
+      fields.status = req.body.status;
+      fields.closedAt = req.body.status === "closed" ? new Date().toISOString() : null;
+    }
+    if (typeof req.body.showResults === "boolean") {
+      fields.showResults = req.body.showResults;
+    }
+
+    if (fields.status === undefined && fields.showResults === undefined) {
+      res.status(400).json({ error: "Nothing to change" });
+      return;
+    }
+
+    let changed: boolean;
+    try {
+      changed = updatePoll(room.id, req.params.id, fields);
+    } catch (error) {
+      console.error("Failed to update poll:", error);
+      res.status(500).json({ error: "Failed to update the poll" });
+      return;
+    }
+
+    if (!changed) {
+      res.status(404).json({ error: "Poll not found" });
+      return;
+    }
+
+    broadcastPoll(room);
+    res.json(findPoll(room.id, req.params.id));
+  });
+
+  app.delete("/api/polls/:id", (req, res) => {
+    if (!getTeacherSession(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    let removed: boolean;
+    try {
+      removed = deletePoll(room.id, req.params.id);
+    } catch (error) {
+      console.error("Failed to remove poll:", error);
+      res.status(500).json({ error: "Failed to remove the poll" });
+      return;
+    }
+
+    if (!removed) {
+      res.status(404).json({ error: "Poll not found" });
+      return;
+    }
+
+    broadcastPoll(room);
+    res.json({ removed: true });
+  });
+
+  app.post("/api/polls/:id/vote", requireRoom, (req, res) => {
+    const room = roomOf(req);
+    const voter = voterKey(room, req);
+    if (!voter) {
+      res.status(400).json({ error: "A voter id is required" });
+      return;
+    }
+
+    const poll = findPoll(room.id, req.params.id);
+    if (!poll) {
+      res.status(404).json({ error: "Poll not found" });
+      return;
+    }
+
+    // A closed poll is closed. Without this a tab left open since before the
+    // teacher closed it could still change the tally the class is looking at.
+    if (poll.status !== "open") {
+      res.status(409).json({ error: "This poll is closed" });
+      return;
+    }
+
+    const optionIndex = Number(req.body.optionIndex);
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= poll.options.length) {
+      res.status(400).json({ error: "Unknown option" });
+      return;
+    }
+
+    try {
+      castPollVote(poll.id, voter, optionIndex, new Date().toISOString());
+    } catch (error) {
+      console.error("Failed to record poll vote:", error);
+      res.status(500).json({ error: "Failed to record the answer" });
+      return;
+    }
+
+    broadcastPoll(room);
+    res.json(pollSnapshot(room, voter));
+  });
+
+  // ------------------------------------------------------------- announcements
+
+  /**
+   * A notice the teacher pins above the board: a typo in the handout, a topic
+   * to skip. It answers a question nobody has asked yet, which is why it is
+   * not a question -- it needs no author, no answer, and it must be visible
+   * before anyone types.
+   *
+   * Read with the room token, exactly like the board: a notice is part of what
+   * the class sees. Written with a teacher session, like an answer.
+   */
+  app.get("/api/announcements", requireRoom, (req, res) => {
+    res.json(listAnnouncements(roomOf(req).id));
+  });
+
+  app.post("/api/announcements", (req, res) => {
+    const teacherSession = getTeacherSession(req);
+    if (!teacherSession) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const text = typeof req.body.text === "string" ? req.body.text.trim() : "";
+    // Optional, and free text when given: the same label a student types into
+    // the question form, so "1.22.1" matches "1.22.1" and the notice lands
+    // beside the questions it is about.
+    const topicNumber =
+      typeof req.body.topicNumber === "string" ? req.body.topicNumber.trim() : "";
+
+    if (!text || text.length > 500 || topicNumber.length > 20) {
+      res.status(400).json({ error: "Invalid payload" });
+      return;
+    }
+
+    const announcement: Announcement = {
+      id: randomUUID(),
+      roomId: room.id,
+      topicNumber,
+      text,
+      createdBy: teacherSession.name || "",
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      insertAnnouncement(announcement);
+    } catch (error) {
+      console.error("Failed to persist announcement:", error);
+      res.status(500).json({ error: "Failed to save the notice" });
+      return;
+    }
+
+    notifyRoom(room.id, "announcements", listAnnouncements(room.id));
+    res.status(201).json(announcement);
+  });
+
+  app.delete("/api/announcements/:id", (req, res) => {
+    const teacherSession = getTeacherSession(req);
+    if (!teacherSession) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    let removed: boolean;
+    try {
+      removed = deleteAnnouncement(room.id, req.params.id);
+    } catch (error) {
+      console.error("Failed to remove announcement:", error);
+      res.status(500).json({ error: "Failed to remove the notice" });
+      return;
+    }
+
+    if (!removed) {
+      res.status(404).json({ error: "Notice not found" });
+      return;
+    }
+
+    notifyRoom(room.id, "announcements", listAnnouncements(room.id));
+    res.json({ removed: true });
+  });
+
+  /**
+   * Where the lesson went, by topic.
+   *
+   * Same scope rules as an export -- the room on screen, and `?all=1` to
+   * include sessions already cleared -- and the same function behind it as
+   * the PDF's table, so the panel and the report cannot disagree.
+   */
+  app.get("/api/insights", (req, res) => {
+    if (!isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const scope = resolveExportScope(req);
+    if (!scope) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    res.json({
+      room: { id: scope.room.id, name: scope.room.name },
+      ...buildInsights(scope.questions, voteCounts(scope.room.id))
+    });
+  });
+
+  // ------------------------------------------------------------------ summary
+
+  /** The last summary built for this room, if there is one. */
+  app.get("/api/summary", (req, res) => {
+    if (!isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const room = teacherRoom(req);
+    if (!room) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const stored = latestSummary(room.id);
+    if (!stored) {
+      res.json({ summary: null, providerConfigured: summaryProviderConfigured() });
+      return;
+    }
+
+    try {
+      res.json({ summary: JSON.parse(stored.payload), providerConfigured: summaryProviderConfigured() });
+    } catch {
+      // A stored summary that will not parse is a summary that is gone, not
+      // a reason to fail the request: the teacher can simply build another.
+      res.json({ summary: null, providerConfigured: summaryProviderConfigured() });
+    }
+  });
+
+  /**
+   * Builds a summary of the room's questions.
+   *
+   * The grouping happens here, on this machine, always, and is already the
+   * whole answer. A provider configured through QA_SUMMARY_URL is asked to
+   * write that grouping up in prose afterwards; if it is slow, down, or
+   * says nothing useful, the grouping is returned with a note saying so.
+   * Nothing is ever withheld because an external service did not answer.
+   */
+  app.post("/api/summary", async (req, res) => {
+    if (!isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    const scope = resolveExportScope(req);
+    if (!scope) {
+      res.status(404).json({ error: "Unknown room" });
+      return;
+    }
+
+    const locale = typeof req.body?.locale === "string" && /^[a-zA-Z-]{2,10}$/.test(req.body.locale)
+      ? req.body.locale
+      : "pt-BR";
+
+    let summary = buildLocalSummary(scope.questions, voteCounts(scope.room.id));
+
+    // Opt-in only, and the local result is already complete before this runs.
+    if (summaryProviderConfigured()) {
+      summary = await addProviderNarrative(summary, locale);
+    }
+
+    try {
+      insertSummary(
+        randomUUID(),
+        scope.room.id,
+        summary.source,
+        JSON.stringify(summary),
+        summary.generatedAt
+      );
+      trimSummaries(scope.room.id);
+    } catch (error) {
+      // Not being able to keep it is not a reason not to show it.
+      console.error("Failed to store summary:", error);
+    }
+
+    res.json({ summary, providerConfigured: summaryProviderConfigured() });
+  });
+
+  // ------------------------------------------------------------------ reports
+
+  /**
+   * The questions of one class between two dates, archived ones included.
+   *
+   * The ordinary export is about today's board. This one is about a term:
+   * what a class asked in March, which topics kept coming back, how much of
+   * it was ever answered. That means reading past the archive line, which is
+   * exactly what clearing the board was designed not to destroy.
+   *
+   * Dates are read as whole days in the server's own timezone -- a teacher
+   * asking for "the 3rd to the 14th" means those days as they lived them,
+   * not as UTC cuts them.
+   */
+  const resolvePeriod = (req: express.Request) => {
+    const room = teacherRoom(req);
+    if (!room) {
+      return null;
+    }
+
+    const parseDay = (value: unknown, endOfDay: boolean): Date | null => {
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return null;
+      }
+      const [year, month, day] = value.split("-").map(Number);
+      const date = new Date(year, month - 1, day, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
+      return Number.isNaN(date.getTime()) ? null : date;
+    };
+
+    // An open end is an open end: no `from` means "since the class started",
+    // no `to` means "up to now". A teacher who gives neither gets everything,
+    // which is a reasonable thing to ask for and a useless thing to refuse.
+    const from = parseDay(req.query.from, false);
+    const to = parseDay(req.query.to, true);
+
+    const all = loadAllQuestions(room.id);
+    const questions = all.filter((question) => {
+      const at = new Date(question.createdAt).getTime();
+      if (Number.isNaN(at)) return false;
+      if (from && at < from.getTime()) return false;
+      if (to && at > to.getTime()) return false;
+      return true;
+    });
+
+    return { room, questions, from, to, storedTotal: all.length };
+  };
+
+  const periodLabel = (from: Date | null, to: Date | null) => {
+    const day = (date: Date) => date.toLocaleDateString("pt-BR");
+    if (from && to) return `${day(from)} a ${day(to)}`;
+    if (from) return `desde ${day(from)}`;
+    if (to) return `até ${day(to)}`;
+    return "todo o período registrado";
+  };
+
+  app.get("/api/reports/period.xlsx", (req, res) => {
+    if (!isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    try {
+      const scope = resolvePeriod(req);
+      if (!scope) {
+        res.status(404).json({ error: "Unknown room" });
+        return;
+      }
+
+      const counts = voteCounts(scope.room.id);
+      const insights = buildInsights(scope.questions, counts);
+      const workbook = XLSX.utils.book_new();
+
+      // Three sheets rather than one: the numbers a teacher reports upward,
+      // the topics they plan the next lesson from, and the questions
+      // themselves for when somebody asks what a number is made of.
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet([
+          { Campo: "Turma", Valor: scope.room.name },
+          { Campo: "Período", Valor: periodLabel(scope.from, scope.to) },
+          { Campo: "Perguntas no período", Valor: insights.totals.questions },
+          { Campo: "Respondidas", Valor: insights.totals.answered },
+          { Campo: "Pendentes", Valor: insights.totals.pending },
+          { Campo: "Tópicos distintos", Valor: insights.totals.topics },
+          { Campo: "Alunos distintos", Valor: insights.totals.students },
+          { Campo: "Votos", Valor: insights.totals.votes },
+          { Campo: "Perguntas guardadas na turma", Valor: scope.storedTotal },
+          { Campo: "Gerado em", Valor: new Date().toLocaleString("pt-BR") }
+        ]),
+        "Resumo"
+      );
+
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(
+          insights.topics.map((topic) => ({
+            "Tópico": topic.topicNumber,
+            "Perguntas": topic.total,
+            "Respondidas": topic.answered,
+            "Pendentes": topic.pending,
+            "Votos": topic.votes,
+            "Alunos": topic.students,
+            "Primeira": new Date(topic.firstAt).toLocaleString("pt-BR"),
+            "Última": new Date(topic.lastAt).toLocaleString("pt-BR")
+          }))
+        ),
+        "Tópicos"
+      );
+
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(
+          scope.questions.map((q, index) => ({
+            "#": index + 1,
+            "Tópico": q.topicNumber,
+            "Aluno": q.studentName,
+            "Pergunta": q.text,
+            "Votos": counts[q.id] ?? 0,
+            "Resposta": q.answer || "",
+            "Respondido por": q.answeredBy || "",
+            "Data Pergunta": q.createdAt ? new Date(q.createdAt).toLocaleString("pt-BR") : "",
+            "Data Resposta": q.answeredAt ? new Date(q.answeredAt).toLocaleString("pt-BR") : ""
+          }))
+        ),
+        "Perguntas"
+      );
+
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="qa-period-${Date.now()}.xlsx"`);
+      res.send(XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }));
+    } catch (error) {
+      console.error("Failed to build the period report:", error);
+      res.status(500).json({ error: "Failed to generate the report" });
+    }
+  });
+
+  app.get("/api/reports/period.pdf", (req, res) => {
+    if (!isExportAuthorized(req)) {
+      res.status(401).json({ error: "Teacher access is required" });
+      return;
+    }
+
+    try {
+      const scope = resolvePeriod(req);
+      if (!scope) {
+        res.status(404).json({ error: "Unknown room" });
+        return;
+      }
+
+      const counts = voteCounts(scope.room.id);
+      const insights = buildInsights(scope.questions, counts);
+
+      const doc = new PDFDocument({ margin: 50, size: "A4", bufferPages: true });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="qa-period-${Date.now()}.pdf"`);
+      doc.pipe(res);
+
+      doc.rect(0, 0, doc.page.width, 110).fill("#4f46e5");
+      doc.fillColor("#ffffff");
+      doc.font("Helvetica-Bold").fontSize(20).text("Relatório do Período", 50, 28);
+      doc.fontSize(11).font("Helvetica").text(scope.room.name, 50, 56);
+      doc.fontSize(10).text(`Período: ${periodLabel(scope.from, scope.to)}`, 50, 73);
+      doc.fontSize(9).text(`Gerado em ${new Date().toLocaleString("pt-BR")}`, 50, 88);
+
+      const boxes: [string, string, string, string][] = [
+        ["PERGUNTAS", String(insights.totals.questions), "#f3f4f6", "#111827"],
+        ["RESPONDIDAS", String(insights.totals.answered), "#ecfdf5", "#065f46"],
+        ["PENDENTES", String(insights.totals.pending), "#fffbeb", "#92400e"],
+        ["ALUNOS", String(insights.totals.students), "#eef2ff", "#3730a3"]
+      ];
+      const boxY = 135;
+      boxes.forEach(([label, value, background, ink], index) => {
+        const x = 50 + index * 125;
+        doc.rect(x, boxY, 115, 50).fill(background);
+        doc.fillColor("#4b5563").font("Helvetica-Bold").fontSize(7.5).text(label, x + 10, boxY + 12);
+        doc.fillColor(ink).fontSize(16).text(value, x + 10, boxY + 24);
+      });
+
+      doc.y = boxY + 72;
+
+      if (insights.topics.length === 0) {
+        doc.fillColor("#6b7280").font("Helvetica-Oblique").fontSize(11)
+          .text("Nenhuma pergunta registrada neste período.", 50, doc.y);
+        doc.end();
+        return;
+      }
+
+      doc.fillColor("#111827").font("Helvetica-Bold").fontSize(13).text("Tópicos do período", 50, doc.y);
+      doc.moveDown(0.6);
+
+      const columns = [
+        { label: "TÓPICO", x: 50, width: 150 },
+        { label: "PERGUNTAS", x: 210, width: 80 },
+        { label: "RESPONDIDAS", x: 295, width: 85 },
+        { label: "PENDENTES", x: 385, width: 75 },
+        { label: "VOTOS", x: 465, width: 50 },
+        { label: "ALUNOS", x: 505, width: 45 }
+      ];
+
+      const headerY = doc.y;
+      doc.rect(50, headerY, 495, 18).fill("#f3f4f6");
+      doc.fillColor("#4b5563").font("Helvetica-Bold").fontSize(7.5);
+      for (const column of columns) {
+        doc.text(column.label, column.x + 4, headerY + 6, { width: column.width - 8 });
+      }
+      doc.y = headerY + 18;
+      doc.font("Helvetica").fontSize(9);
+
+      for (const topic of insights.topics) {
+        if (doc.y + 16 > 750) {
+          doc.addPage();
+          doc.fillColor("#4f46e5").font("Helvetica-Bold").fontSize(9).text("Tópicos do período (continuação)", 50, 30);
+          doc.strokeColor("#e5e7eb").moveTo(50, 42).lineTo(545, 42).stroke();
+          doc.y = 55;
+          doc.font("Helvetica").fontSize(9);
+        }
+
+        const rowY = doc.y;
+        [
+          topic.topicNumber,
+          String(topic.total),
+          String(topic.answered),
+          String(topic.pending),
+          String(topic.votes),
+          String(topic.students)
+        ].forEach((value, index) => {
+          doc.fillColor(topic.pending > 0 ? "#92400e" : "#111827");
+          doc.text(value, columns[index].x + 4, rowY + 3, {
+            width: columns[index].width - 8,
+            ellipsis: true,
+            lineBreak: false
+          });
+        });
+        doc.y = rowY + 16;
+        doc.strokeColor("#f3f4f6").lineWidth(0.5).moveTo(50, doc.y - 2).lineTo(545, doc.y - 2).stroke();
+      }
+
+      // The questions themselves, so a number in the table above can always
+      // be traced to what was actually asked.
+      doc.addPage();
+      doc.fillColor("#111827").font("Helvetica-Bold").fontSize(13).text("Perguntas do período", 50, 50);
+      doc.y = 75;
+
+      scope.questions.forEach((question, index) => {
+        if (doc.y + 60 > 750) {
+          doc.addPage();
+          doc.fillColor("#4f46e5").font("Helvetica-Bold").fontSize(9).text("Perguntas do período (continuação)", 50, 30);
+          doc.strokeColor("#e5e7eb").moveTo(50, 42).lineTo(545, 42).stroke();
+          doc.y = 55;
+        }
+
+        doc.fillColor("#4b5563").font("Helvetica-Bold").fontSize(8.5)
+          .text(
+            `#${index + 1}  |  Tópico ${question.topicNumber}  |  ${question.studentName}  |  ${new Date(question.createdAt).toLocaleString("pt-BR")}`,
+            50,
+            doc.y,
+            { width: 495 }
+          );
+        doc.moveDown(0.3);
+        doc.fillColor("#111827").font("Helvetica").fontSize(10).text(question.text, 50, doc.y, { width: 495 });
+
+        if (question.answer) {
+          doc.moveDown(0.3);
+          doc.fillColor("#065f46").font("Helvetica-Oblique").fontSize(9)
+            .text(`Resposta${question.answeredBy ? ` (${question.answeredBy})` : ""}: ${question.answer}`, 60, doc.y, { width: 485 });
+        } else {
+          doc.moveDown(0.3);
+          doc.fillColor("#92400e").font("Helvetica-Oblique").fontSize(9).text("Sem resposta.", 60, doc.y, { width: 485 });
+        }
+
+        doc.moveDown(0.8);
+        doc.strokeColor("#f3f4f6").lineWidth(0.5).moveTo(50, doc.y).lineTo(545, doc.y).stroke();
+        doc.moveDown(0.5);
+      });
+
+      doc.end();
+    } catch (error) {
+      console.error("Failed to build the period report PDF:", error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: "Failed to generate the report" });
+      }
+    }
+  });
 
   app.get("/api/questions/export", (req, res) => {
     if (!isExportAuthorized(req)) {
@@ -929,6 +1877,74 @@ async function startServer() {
       doc.fillColor("#92400e").fontSize(16).text(String(totalPending), 390, summaryY + 24);
 
       doc.y = summaryY + 70;
+
+      // Where the lesson went, by topic. Built by the same function that
+      // answers /api/insights, so the printed table and the panel on screen
+      // cannot disagree -- a report that contradicts the screen makes the
+      // teacher work out which one lied before they can use either.
+      const insights = buildInsights(exported, voteCounts(scope.room.id));
+
+      if (insights.topics.length > 0) {
+        doc.strokeColor("#e5e7eb").lineWidth(1).moveTo(50, doc.y).lineTo(545, doc.y).stroke();
+        doc.moveDown(0.8);
+
+        doc.fillColor("#111827").font("Helvetica-Bold").fontSize(13).text("Tópicos que mais geraram perguntas", 50, doc.y);
+        doc.moveDown(0.6);
+
+        const columns = [
+          { label: "TÓPICO", x: 50, width: 150 },
+          { label: "PERGUNTAS", x: 210, width: 80 },
+          { label: "RESPONDIDAS", x: 295, width: 85 },
+          { label: "PENDENTES", x: 385, width: 75 },
+          { label: "VOTOS", x: 465, width: 50 },
+          { label: "ALUNOS", x: 505, width: 45 }
+        ];
+
+        const headerY = doc.y;
+        doc.rect(50, headerY, 495, 18).fill("#f3f4f6");
+        doc.fillColor("#4b5563").font("Helvetica-Bold").fontSize(7.5);
+        for (const column of columns) {
+          doc.text(column.label, column.x + 4, headerY + 6, { width: column.width - 8 });
+        }
+        doc.y = headerY + 18;
+
+        doc.font("Helvetica").fontSize(9);
+        for (const topic of insights.topics) {
+          // A long list of topics must not run off the page; the same break
+          // the question cards use, so a continued table looks like the rest.
+          if (doc.y + 16 > 750) {
+            doc.addPage();
+            doc.fillColor("#4f46e5").font("Helvetica-Bold").fontSize(9).text("Tópicos (continuação)", 50, 30);
+            doc.strokeColor("#e5e7eb").moveTo(50, 42).lineTo(545, 42).stroke();
+            doc.y = 55;
+            doc.font("Helvetica").fontSize(9);
+          }
+
+          const rowY = doc.y;
+          const cells = [
+            topic.topicNumber,
+            String(topic.total),
+            String(topic.answered),
+            String(topic.pending),
+            String(topic.votes),
+            String(topic.students)
+          ];
+
+          doc.fillColor(topic.pending > 0 ? "#92400e" : "#111827");
+          cells.forEach((value, index) => {
+            doc.text(value, columns[index].x + 4, rowY + 3, {
+              width: columns[index].width - 8,
+              ellipsis: true,
+              lineBreak: false
+            });
+          });
+
+          doc.y = rowY + 16;
+          doc.strokeColor("#f3f4f6").lineWidth(0.5).moveTo(50, doc.y - 2).lineTo(545, doc.y - 2).stroke();
+        }
+
+        doc.moveDown(0.8);
+      }
 
       // Divider line
       doc.strokeColor("#e5e7eb").lineWidth(1).moveTo(50, doc.y).lineTo(545, doc.y).stroke();
@@ -1061,6 +2077,9 @@ async function startServer() {
   const { port, server } = cloud
     ? await listenExactly(app, preferredPort, HOST, tls)
     : await listenWithFallback(app, preferredPort, HOST, tls);
+
+  boundPort = port;
+  boundSecure = Boolean(tls);
 
   installShutdownHandlers(server);
 
