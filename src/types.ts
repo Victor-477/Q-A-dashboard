@@ -48,3 +48,4 @@ export interface PollState {
   /** The option this device picked, or null. */
   mine: number | null;
 }
+

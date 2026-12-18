@@ -3,6 +3,7 @@ import { StudentView } from './components/StudentView';
 import { TeacherView } from './components/TeacherView';
 import { AnnouncementBoard } from './components/AnnouncementBoard';
 import { PollCard } from './components/PollCard';
+
 import { RoomSelector } from './components/RoomSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { ThemeToggle } from './components/ThemeToggle';
@@ -56,6 +57,7 @@ export default function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const { questions, announcements, voteCounts, myVotes, toggleVote, pollState, answerPoll, openPoll, changePoll, removePoll, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard, postAnnouncement, removeAnnouncement } = useQuestions();
+
   const [roomToken, setRoomTokenState] = useState(() => getRoomToken());
   // Which room the stored token belongs to, so the teacher's header can name it
   // after a reload without asking the server again.
@@ -341,6 +343,7 @@ export default function App() {
 
   const handleRemovePoll = (id: string) => asTeacher(token => removePoll(id, token));
 
+
   const handleClearBoard = async () => {
     if (!teacherSession?.token) {
       throw new Error('Teacher is not authenticated');
@@ -532,6 +535,7 @@ export default function App() {
                   onRemove={handleRemovePoll}
                 />
               )}
+
 
               {!needsRoomCode && role === 'student' && isStudentIdentified && (
                 <StudentView

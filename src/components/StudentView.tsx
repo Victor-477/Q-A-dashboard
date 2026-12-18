@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Question } from '../types';
 import { Send, BookOpen, UserRound, Pencil, History, School } from 'lucide-react';
 import { VoteButton } from './VoteButton';
+
 import { useI18n } from '../i18n/I18nContext';
 import { motion } from 'motion/react';
 
@@ -20,6 +21,7 @@ interface StudentViewProps {
 }
 
 export function StudentView({ questions, roomName, studentName, voteCounts, myVotes, onToggleVote, onSubmitQuestion, onChangeStudentName }: StudentViewProps) {
+
   const { t, formatDate } = useI18n();
   const [topicNumber, setTopicNumber] = useState('');
   const [text, setText] = useState('');

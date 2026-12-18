@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Announcement, PollState, Question } from '../types';
+
 import { useI18n } from '../i18n/I18nContext';
 import { clearRoomToken, eventsUrl, getRoomToken, withRoomHeaders, withVoterHeaders } from '../lib/room';
 
@@ -78,6 +79,7 @@ export function useQuestions() {
   const [voteCounts, setVoteCounts] = useState<Record<string, number>>({});
   const [myVotes, setMyVotes] = useState<string[]>([]);
   const [pollState, setPollState] = useState<PollState>({ poll: null, counts: null, total: 0, mine: null });
+
   const [translatedAnnouncements, setTranslatedAnnouncements] = useState<Announcement[]>([]);
   // Starts false: translation is opt-in server-side, so nothing is requested
   // until /api/config confirms a provider is configured.
@@ -203,6 +205,7 @@ export function useQuestions() {
         const data = JSON.parse(e.data);
         setVoteCounts(prev => ({ ...prev, [data.id]: data.votes }));
       });
+
 
       es.addEventListener('announcements', (e) => {
         const data = JSON.parse(e.data);
@@ -418,7 +421,7 @@ export function useQuestions() {
    *
    * The count on screen is moved before the request goes out and corrected
    * from the server's answer, because a student tapping a button on a phone
-   * on classroom wifi should not watch it do nothing for half a second. The
+   * in classroom wifi should not watch it do nothing for half a second. The
    * server's number always wins: it is counting rows, this is guessing.
    */
   const toggleVote = async (id: string) => {
@@ -500,6 +503,7 @@ export function useQuestions() {
     }
   };
 
+
   const postAnnouncement = async (topicNumber: string, text: string, teacherToken: string) => {
     // The room token as well as the teacher token: the server reads the room
     // off the token this device holds, so without it the notice is pinned to
@@ -535,4 +539,5 @@ export function useQuestions() {
   }, []);
 
   return { questions: translatedQuestions, announcements: translatedAnnouncements, voteCounts, myVotes, toggleVote, pollState, answerPoll, openPoll, changePoll, removePoll, room, loading, error, notifications, requiresRoomCode, roomRejections, notifyRoomJoined, submitQuestion, submitAnswer, editAnswer, clearBoard, postAnnouncement, removeAnnouncement };
+
 }

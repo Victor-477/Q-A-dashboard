@@ -10,6 +10,7 @@ import PDFDocument from "pdfkit";
 import {
   Announcement,
   Poll,
+
   Question,
   Room,
   TeacherSession,
@@ -24,6 +25,7 @@ import {
   countVotes,
   currentPoll,
   deletePoll,
+
   deleteAnnouncement,
   deleteSession,
   deleteVote,
@@ -34,11 +36,13 @@ import {
   insertAnnouncement,
   insertSummary,
   insertPoll,
+
   insertQuestion,
   insertSession,
   insertVote,
   insertRoom,
   latestSummary,
+
   listAnnouncements,
   listRooms,
   loadActiveQuestions,
@@ -62,6 +66,7 @@ import { isCloudMode, platformName, warnAboutCloudConfiguration } from "./cloud"
 import { studentAddresses, renderQrSvg } from "./qr";
 import { buildInsights } from "./insights";
 import { addProviderNarrative, buildLocalSummary, summaryProviderConfigured, summaryProviderHost } from "./summary";
+
 import { getRoomToken, isRoomCodeRequired, issueRoomToken, openRoom, rateLimit, readRoomToken, requireRoom, resolveRoomByCode, roomOf, summarizeLedgerQuota } from "./access";
 import { isTranslationEnabled, translateBatch, translationProviderHost, translationProviderStatus } from "./translate";
 
@@ -610,6 +615,7 @@ async function startServer() {
     res.write(
       `event: poll\ndata: ${JSON.stringify(pollSnapshot(room, voterKey(room, req)))}\n\n`
     );
+
 
     req.on("close", () => {
       set.delete(res);
@@ -1304,6 +1310,7 @@ async function startServer() {
     res.json(pollSnapshot(room, voter));
   });
 
+
   // ------------------------------------------------------------- announcements
 
   /**
@@ -1783,6 +1790,7 @@ async function startServer() {
       }
     }
   });
+
 
   app.get("/api/questions/export", (req, res) => {
     if (!isExportAuthorized(req)) {

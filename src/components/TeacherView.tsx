@@ -6,6 +6,7 @@ import { VoteCount } from './VoteButton';
 import { TopicInsights } from './TopicInsights';
 import { SummaryPanel } from './SummaryPanel';
 import { PeriodReportDialog } from './PeriodReportDialog';
+
 import { withRoomHeaders } from '../lib/room';
 import { useI18n } from '../i18n/I18nContext';
 import { motion, AnimatePresence } from 'motion/react';
@@ -528,6 +529,7 @@ export function TeacherView({ questions, teacherName, teacherToken, roomSelector
       {reportOpen && teacherToken && (
         <PeriodReportDialog teacherToken={teacherToken} onClose={() => setReportOpen(false)} />
       )}
+
     </div>
   );
 }

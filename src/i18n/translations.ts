@@ -119,6 +119,7 @@ type TranslationKeys = {
   'vote.withdraw': string;
   'vote.count': string;
   'teacher.sortByVotes': string;
+
   'announce.title': string;
   'announce.new': string;
   'announce.topicLabel': string;
@@ -316,6 +317,7 @@ const en: TranslationKeys = {
   'vote.withdraw': 'Withdraw my vote',
   'vote.count': '{count} student(s) are waiting for this one',
   'teacher.sortByVotes': 'Most asked',
+
   'announce.title': 'Notices',
   'announce.new': 'New notice',
   'announce.topicLabel': 'Topic (optional)',
@@ -506,6 +508,7 @@ const pt: TranslationKeys = {
   'vote.withdraw': 'Retirar meu voto',
   'vote.count': '{count} aluno(s) esperando por esta',
   'teacher.sortByVotes': 'Mais pedidas',
+
   'announce.title': 'Avisos',
   'announce.new': 'Novo aviso',
   'announce.topicLabel': 'Tópico (opcional)',
@@ -696,6 +699,7 @@ const es: TranslationKeys = {
   'vote.withdraw': 'Retirar mi voto',
   'vote.count': '{count} alumno(s) esperan esta',
   'teacher.sortByVotes': 'Más pedidas',
+
   'announce.title': 'Avisos',
   'announce.new': 'Nuevo aviso',
   'announce.topicLabel': 'Tema (opcional)',
@@ -886,6 +890,7 @@ const de: TranslationKeys = {
   'vote.withdraw': 'Meine Stimme zurückziehen',
   'vote.count': '{count} Lernende warten darauf',
   'teacher.sortByVotes': 'Meistgefragt',
+
   'announce.title': 'Hinweise',
   'announce.new': 'Neuer Hinweis',
   'announce.topicLabel': 'Thema (optional)',
@@ -1076,6 +1081,7 @@ const ja: TranslationKeys = {
   'vote.withdraw': '投票を取り消す',
   'vote.count': '{count}人がこの回答を待っています',
   'teacher.sortByVotes': '質問が多い順',
+
   'announce.title': 'お知らせ',
   'announce.new': '新しいお知らせ',
   'announce.topicLabel': 'トピック（任意）',
@@ -1266,6 +1272,7 @@ const zhHans: TranslationKeys = {
   'vote.withdraw': '撤回我的投票',
   'vote.count': '{count} 名学生在等这个回答',
   'teacher.sortByVotes': '最多人问',
+
   'announce.title': '通知',
   'announce.new': '新建通知',
   'announce.topicLabel': '主题（可选）',
@@ -1456,6 +1463,7 @@ const zhHant: TranslationKeys = {
   'vote.withdraw': '撤回我的投票',
   'vote.count': '{count} 位學生在等這個回答',
   'teacher.sortByVotes': '最多人問',
+
   'announce.title': '通知',
   'announce.new': '新增通知',
   'announce.topicLabel': '主題（選填）',
